@@ -10,7 +10,7 @@ public sealed class DashboardPopupForm : Form
     private readonly AppConfig _config;
     private NetworkSnapshot? _snapshot;
 
-    private static readonly Color BgDark = Color.FromArgb(245, 13, 17, 27);
+    private static readonly Color BgDark = Color.FromArgb(255, 13, 17, 27);
     private static readonly Color CardBg = Color.FromArgb(255, 21, 28, 43);
     private static readonly Color BorderColor = Color.FromArgb(90, 148, 163, 184);
     private static readonly Color DownloadColor = Color.FromArgb(255, 56, 189, 248);
