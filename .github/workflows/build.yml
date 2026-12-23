@@ -1,0 +1,39 @@
+name: Build NetPulseMonitor (win-x64)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish standalone single-file executable
+        run: >
+          dotnet publish NetPulseMonitor.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableWindowsTargeting=true
+          -o ./publish
+
+      - name: Upload standalone .exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetPulseMonitor-win-x64
+          path: ./publish/NetPulseMonitor.exe
+          if-no-files-found: error
