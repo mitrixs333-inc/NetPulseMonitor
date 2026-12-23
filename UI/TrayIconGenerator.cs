@@ -32,7 +32,7 @@ internal static class TrayIconGenerator
             LineJoin = LineJoin.Round
         };
         g.DrawLine(downPen, 11, 7, 11, 23);
-        g.DrawLines(downPen, [new Point(6, 18), new Point(11, 24), new Point(16, 18)]);
+        g.DrawLines(downPen, new Point[] { new Point(6, 18), new Point(11, 24), new Point(16, 18) });
 
         // Emerald upload pulse line (up arrow stroke)
         using var upPen = new Pen(Color.FromArgb(255, 52, 211, 153), 2.8f)
@@ -42,7 +42,7 @@ internal static class TrayIconGenerator
             LineJoin = LineJoin.Round
         };
         g.DrawLine(upPen, 21, 25, 21, 9);
-        g.DrawLines(upPen, [new Point(16, 14), new Point(21, 8), new Point(26, 14)]);
+        g.DrawLines(upPen, new Point[] { new Point(16, 14), new Point(21, 8), new Point(26, 14) });
 
         IntPtr hIcon = bmp.GetHicon();
         try
