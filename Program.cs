@@ -7,19 +7,54 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
-        using var mutex = new Mutex(true, MutexName, out bool isNewInstance);
-        if (!isNewInstance)
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => LogAndShowError(e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
-            MessageBox.Show(
-                "NetPulse Monitor is already running in the system tray.",
-                "NetPulse Monitor",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return;
-        }
+            if (e.ExceptionObject is Exception ex)
+                LogAndShowError(ex);
+        };
 
-        ApplicationConfiguration.Initialize();
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        Application.Run(new UI.SystemTrayAppContext());
+        try
+        {
+            using var mutex = new Mutex(true, MutexName, out bool isNewInstance);
+            if (!isNewInstance)
+            {
+                MessageBox.Show(
+                    "NetPulse Monitor is already running in the system tray.",
+                    "NetPulse Monitor",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            ApplicationConfiguration.Initialize();
+            Application.Run(new UI.SystemTrayAppContext());
+        }
+        catch (Exception ex)
+        {
+            LogAndShowError(ex);
+        }
+    }
+
+    private static void LogAndShowError(Exception ex)
+    {
+        try
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "NetPulseMonitor");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(
+                Path.Combine(dir, "error.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\n\n");
+        }
+        catch { }
+
+        MessageBox.Show(
+            ex.Message + "\n\n" + ex.StackTrace,
+            "NetPulse Monitor Error",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Error);
     }
 }
