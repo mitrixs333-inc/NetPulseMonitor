@@ -12,7 +12,6 @@ internal static class TrayIconGenerator
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Color.Transparent);
 
-        // Dark rounded badge
         using var bgPath = CreateRoundRect(new Rectangle(1, 1, 30, 30), 8);
         using var bgBrush = new LinearGradientBrush(
             new Rectangle(0, 0, 32, 32),
@@ -24,7 +23,6 @@ internal static class TrayIconGenerator
         using var borderPen = new Pen(Color.FromArgb(140, 56, 189, 248), 1.5f);
         g.DrawPath(borderPen, bgPath);
 
-        // Cyan download pulse line (down arrow stroke)
         using var downPen = new Pen(Color.FromArgb(255, 56, 189, 248), 2.8f)
         {
             StartCap = LineCap.Round,
@@ -34,7 +32,6 @@ internal static class TrayIconGenerator
         g.DrawLine(downPen, 11, 7, 11, 23);
         g.DrawLines(downPen, new Point[] { new Point(6, 18), new Point(11, 24), new Point(16, 18) });
 
-        // Emerald upload pulse line (up arrow stroke)
         using var upPen = new Pen(Color.FromArgb(255, 52, 211, 153), 2.8f)
         {
             StartCap = LineCap.Round,

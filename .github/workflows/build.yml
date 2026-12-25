@@ -1,4 +1,4 @@
-name: Build NetPulseMonitor (win-x64)
+name: Build NetPulseMonitor v2.0 (win-x64)
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-windows-exe:
+  build-windows-release:
     runs-on: windows-latest
 
     steps:
@@ -20,7 +20,7 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Publish standalone single-file executable
+      - name: Publish Portable Standalone (.exe)
         run: >
           dotnet publish NetPulseMonitor.csproj
           -c Release
@@ -28,8 +28,19 @@ jobs:
           --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
           -p:EnableWindowsTargeting=true
-          -o ./publish
+          -o ./publish_portable
+
+      - name: Publish Tiny Framework-Dependent (.exe)
+        run: >
+          dotnet publish NetPulseMonitor.csproj
+          -c Release
+          -r win-x64
+          --self-contained false
+          -p:PublishSingleFile=true
+          -p:EnableWindowsTargeting=true
+          -o ./publish_tiny
 
       - name: Install Inno Setup
         shell: pwsh
@@ -42,16 +53,23 @@ jobs:
         shell: pwsh
         run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\NetPulseSetup.iss'
 
-      - name: Upload Installer (.exe)
+      - name: Upload Installer (NetPulseMonitor-v2.0-Setup.exe)
         uses: actions/upload-artifact@v4
         with:
-          name: NetPulseMonitor-Setup-win-x64
-          path: ./installer_out/NetPulseMonitor-Setup.exe
+          name: NetPulseMonitor-v2.0-Setup-win-x64
+          path: ./installer_out/NetPulseMonitor-v2.0-Setup.exe
           if-no-files-found: error
 
-      - name: Upload Portable (.exe)
+      - name: Upload Portable Standalone (.exe)
         uses: actions/upload-artifact@v4
         with:
-          name: NetPulseMonitor-Portable-win-x64
-          path: ./publish/NetPulseMonitor.exe
+          name: NetPulseMonitor-v2.0-Portable-win-x64
+          path: ./publish_portable/NetPulseMonitor.exe
+          if-no-files-found: error
+
+      - name: Upload Tiny Framework-Dependent (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetPulseMonitor-v2.0-Tiny-win-x64
+          path: ./publish_tiny/NetPulseMonitor.exe
           if-no-files-found: error

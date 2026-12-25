@@ -49,7 +49,10 @@ internal static class Program
                 Path.Combine(dir, "error.log"),
                 $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\n\n");
         }
-        catch { }
+        catch
+        {
+            // Ignore logging failures
+        }
 
         MessageBox.Show(
             ex.Message + "\n\n" + ex.StackTrace,

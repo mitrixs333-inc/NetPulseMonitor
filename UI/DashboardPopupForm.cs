@@ -9,19 +9,24 @@ public sealed class DashboardPopupForm : Form
 {
     private readonly AppConfig _config;
     private NetworkSnapshot? _snapshot;
-
-    private static readonly Color BgDark = Color.FromArgb(255, 13, 17, 27);
-    private static readonly Color CardBg = Color.FromArgb(255, 21, 28, 43);
-    private static readonly Color BorderColor = Color.FromArgb(90, 148, 163, 184);
-    private static readonly Color DownloadColor = Color.FromArgb(255, 56, 189, 248);
-    private static readonly Color UploadColor = Color.FromArgb(255, 52, 211, 153);
-    private static readonly Color TextPrimary = Color.FromArgb(255, 241, 245, 249);
-    private static readonly Color TextMuted = Color.FromArgb(255, 148, 163, 184);
+    private bool _isPaused;
+    private string _speedTestStatus = string.Empty;
+    private bool _isSpeedTesting;
 
     private readonly Font _titleFont = new("Segoe UI Semibold", 10.5f, FontStyle.Bold);
     private readonly Font _metricFont = new("Cascadia Mono", 11f, FontStyle.Bold);
     private readonly Font _labelFont = new("Segoe UI", 8f, FontStyle.Regular);
     private readonly Font _valueFont = new("Segoe UI Semibold", 8.8f, FontStyle.Regular);
+    private readonly Font _btnFont = new("Segoe UI Semibold", 8f, FontStyle.Regular);
+
+    private Rectangle _btnSpeedTest;
+    private Rectangle _btnBlocker;
+    private Rectangle _btnSettings;
+    private Rectangle _btnPause;
+
+    public event EventHandler? SettingsRequested;
+    public event EventHandler? BlockerRequested;
+    public event EventHandler? PauseToggled;
 
     public bool IsPointerInside => Visible && Bounds.Contains(Cursor.Position);
 
@@ -34,9 +39,12 @@ public sealed class DashboardPopupForm : Form
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
         DoubleBuffered = true;
-        BackColor = BgDark;
+        BackColor = Color.FromArgb(255, 13, 17, 27); // Solid RGB required by WinForms
         Opacity = 0.96;
-        Size = new Size(340, 290);
+        Size = new Size(356, 338);
+
+        MouseClick += OnDashboardMouseClick;
+        MouseMove += OnDashboardMouseMove;
     }
 
     protected override CreateParams CreateParams
@@ -54,23 +62,29 @@ public sealed class DashboardPopupForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        ApplyTheme();
+    }
+
+    public void ApplyTheme()
+    {
+        var palette = ThemePalette.Resolve(_config);
+        BackColor = palette.FormBackSolid;
         try
         {
-            int dark = 1;
+            int dark = palette.IsLight ? 0 : 1;
             NativeMethods.DwmSetWindowAttribute(Handle, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
 
             int round = NativeMethods.DWMWCP_ROUND;
             NativeMethods.DwmSetWindowAttribute(Handle, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
         }
-        catch
-        {
-            // Fallback region rounding handles Windows 10 cleanly
-        }
+        catch { }
+        Invalidate();
     }
 
-    public void UpdateSnapshot(NetworkSnapshot snapshot)
+    public void UpdateSnapshot(NetworkSnapshot snapshot, bool isPaused)
     {
         _snapshot = snapshot;
+        _isPaused = isPaused;
         if (Visible)
             Invalidate();
     }
@@ -81,7 +95,6 @@ public sealed class DashboardPopupForm : Form
         int x = anchorBounds.Right - Width;
         int y = anchorBounds.Top - Height - 8;
 
-        // If docked on top taskbar, open below
         if (y < screen.Top)
             y = anchorBounds.Bottom + 8;
 
@@ -105,6 +118,53 @@ public sealed class DashboardPopupForm : Form
         Invalidate();
     }
 
+    private void OnDashboardMouseMove(object? sender, MouseEventArgs e)
+    {
+        bool onBtn = _btnSpeedTest.Contains(e.Location)
+                     || _btnBlocker.Contains(e.Location)
+                     || _btnSettings.Contains(e.Location)
+                     || _btnPause.Contains(e.Location);
+        Cursor = onBtn ? Cursors.Hand : Cursors.Default;
+    }
+
+    private async void OnDashboardMouseClick(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left)
+            return;
+
+        if (_btnSettings.Contains(e.Location))
+        {
+            SettingsRequested?.Invoke(this, EventArgs.Empty);
+        }
+        else if (_btnBlocker.Contains(e.Location))
+        {
+            BlockerRequested?.Invoke(this, EventArgs.Empty);
+        }
+        else if (_btnPause.Contains(e.Location))
+        {
+            PauseToggled?.Invoke(this, EventArgs.Empty);
+        }
+        else if (_btnSpeedTest.Contains(e.Location) && !_isSpeedTesting)
+        {
+            await RunSpeedTestAsync();
+        }
+    }
+
+    private async Task RunSpeedTestAsync()
+    {
+        _isSpeedTesting = true;
+        _speedTestStatus = "Testing...";
+        Invalidate();
+
+        var (ok, bps, _) = await SpeedTester.RunQuickDownloadTestAsync();
+        _isSpeedTesting = false;
+        _speedTestStatus = ok
+            ? $"Test: {SpeedFormatter.FormatSpeed(bps, _config.Unit)}"
+            : "Test failed";
+        if (Visible)
+            Invalidate();
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
@@ -112,71 +172,71 @@ public sealed class DashboardPopupForm : Form
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-        // Glassmorphic outer border
+        var p = ThemePalette.Resolve(_config);
+        Color borderCol = Color.FromArgb(p.IsLight ? 90 : 85, p.TextMuted);
+
         using (var outerPath = TrayIconGenerator.CreateRoundRect(new Rectangle(0, 0, Width - 1, Height - 1), 12))
         {
-            using var bgBrush = new LinearGradientBrush(
-                ClientRectangle,
-                Color.FromArgb(255, 17, 23, 36),
-                Color.FromArgb(255, 11, 15, 24),
-                LinearGradientMode.Vertical);
+            using var bgBrush = new SolidBrush(p.FormBackSolid);
             g.FillPath(bgBrush, outerPath);
 
-            using var borderPen = new Pen(BorderColor, 1f);
+            using var borderPen = new Pen(borderCol, 1f);
             g.DrawPath(borderPen, outerPath);
         }
 
         int pad = 16;
 
         // Header
-        TextRenderer.DrawText(g, "NetPulse Monitor", _titleFont, new Point(pad, 13), TextPrimary);
+        TextRenderer.DrawText(g, "NetPulse v2.0", _titleFont, new Point(pad, 13), p.TextPrimary);
 
         string pingBadge = _config.EnablePing
             ? (_snapshot?.PingMs is int ms ? $"● {ms} ms" : "● — ms")
             : "Ping off";
         Color pingColor = _snapshot?.PingMs switch
         {
-            <= 60 => UploadColor,
-            <= 150 => Color.FromArgb(255, 251, 191, 36), // Amber
-            > 150 => Color.FromArgb(255, 248, 113, 113), // Coral Red
-            _ => TextMuted
+            <= 60 => p.UploadAccent,
+            <= 150 => Color.FromArgb(255, 251, 191, 36),
+            > 150 => Color.FromArgb(255, 248, 113, 113),
+            _ => p.TextMuted
         };
 
         TextRenderer.DrawText(
             g,
             pingBadge,
             _labelFont,
-            new Rectangle(Width - pad - 85, 15, 85, 18),
+            new Rectangle(Width - pad - 90, 15, 90, 18),
             pingColor,
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
 
-        // Speed KPI Row (Download / Upload)
+        // Speed KPI Row
         int cardY = 44;
         int cardW = (Width - pad * 2 - 10) / 2;
         int cardH = 50;
 
         DrawSpeedCard(
             g,
+            p,
             new Rectangle(pad, cardY, cardW, cardH),
             "↓ DOWNLOAD",
-            SpeedFormatter.FormatSpeed(_snapshot?.DownloadBytesPerSec ?? 0, _config.UseBits),
-            DownloadColor);
+            _isPaused ? "Paused" : SpeedFormatter.FormatSpeed(_snapshot?.DownloadBytesPerSec ?? 0, _config.Unit),
+            p.DownloadAccent);
 
         DrawSpeedCard(
             g,
+            p,
             new Rectangle(pad + cardW + 10, cardY, cardW, cardH),
             "↑ UPLOAD",
-            SpeedFormatter.FormatSpeed(_snapshot?.UploadBytesPerSec ?? 0, _config.UseBits),
-            UploadColor);
+            _isPaused ? "Paused" : SpeedFormatter.FormatSpeed(_snapshot?.UploadBytesPerSec ?? 0, _config.Unit),
+            p.UploadAccent);
 
         // Live 60s Rolling Sparkline Graph
-        var graphRect = new Rectangle(pad, 106, Width - pad * 2, 86);
-        DrawSparkline(g, graphRect);
+        var graphRect = new Rectangle(pad, 104, Width - pad * 2, 82);
+        DrawSparkline(g, p, graphRect);
 
-        // Usage Stats Card (Today & Session)
-        var statsRect = new Rectangle(pad, 202, Width - pad * 2, 42);
+        // Usage Stats Card (Today & Session + Daily Cap Bar)
+        var statsRect = new Rectangle(pad, 196, Width - pad * 2, 50);
         using (var statsPath = TrayIconGenerator.CreateRoundRect(statsRect, 8))
-        using (var statsBrush = new SolidBrush(CardBg))
+        using (var statsBrush = new SolidBrush(p.CardBack))
         {
             g.FillPath(statsBrush, statsPath);
         }
@@ -184,83 +244,131 @@ public sealed class DashboardPopupForm : Form
         ulong todayTotal = _config.TodayDownloadBytes + _config.TodayUploadBytes;
         ulong sessionTotal = (_snapshot?.SessionDownloadBytes ?? 0) + (_snapshot?.SessionUploadBytes ?? 0);
 
-        TextRenderer.DrawText(g, "TODAY", _labelFont, new Point(statsRect.X + 10, statsRect.Y + 5), TextMuted);
-        TextRenderer.DrawText(g, SpeedFormatter.FormatBytes(todayTotal), _valueFont, new Point(statsRect.X + 10, statsRect.Y + 19), TextPrimary);
+        TextRenderer.DrawText(g, "TODAY", _labelFont, new Point(statsRect.X + 10, statsRect.Y + 5), p.TextMuted);
+        TextRenderer.DrawText(g, SpeedFormatter.FormatBytes(todayTotal), _valueFont, new Point(statsRect.X + 10, statsRect.Y + 19), p.TextPrimary);
 
         TextRenderer.DrawText(
             g,
             "SESSION",
             _labelFont,
             new Rectangle(statsRect.Right - 130, statsRect.Y + 5, 120, 14),
-            TextMuted,
+            p.TextMuted,
             TextFormatFlags.Right);
         TextRenderer.DrawText(
             g,
             SpeedFormatter.FormatBytes(sessionTotal),
             _valueFont,
             new Rectangle(statsRect.Right - 130, statsRect.Y + 19, 120, 18),
-            TextPrimary,
+            p.TextPrimary,
             TextFormatFlags.Right);
 
-        // Footer: Adapter name & Local IP
-        string adapter = _snapshot?.AdapterName ?? "Detecting...";
+        if (_config.DailyCapGb > 0)
+        {
+            double capBytes = _config.DailyCapGb * 1024.0 * 1024.0 * 1024.0;
+            float pct = (float)Math.Clamp(todayTotal / capBytes, 0.0, 1.0);
+            var barBg = new Rectangle(statsRect.X + 10, statsRect.Bottom - 8, statsRect.Width - 20, 4);
+            using var barBgBrush = new SolidBrush(Color.FromArgb(45, p.TextMuted));
+            g.FillRectangle(barBgBrush, barBg);
+
+            Color barCol = pct >= 0.9f ? Color.FromArgb(255, 248, 113, 113) : p.DownloadAccent;
+            using var barFgBrush = new SolidBrush(barCol);
+            g.FillRectangle(barFgBrush, barBg.X, barBg.Y, (int)(barBg.Width * pct), barBg.Height);
+        }
+
+        // Quick Action Buttons Row
+        int btnY = 256;
+        int btnH = 28;
+        int gap = 6;
+        int totalBtnW = Width - pad * 2;
+        int bw = (totalBtnW - gap * 3) / 4;
+
+        _btnSpeedTest = new Rectangle(pad, btnY, bw, btnH);
+        _btnBlocker = new Rectangle(pad + bw + gap, btnY, bw, btnH);
+        _btnSettings = new Rectangle(pad + (bw + gap) * 2, btnY, bw, btnH);
+        _btnPause = new Rectangle(pad + (bw + gap) * 3, btnY, totalBtnW - (bw + gap) * 3, btnH);
+
+        DrawActionBtn(g, p, _btnSpeedTest, _isSpeedTesting ? "..." : "SpeedTest", p.DownloadAccent);
+        DrawActionBtn(g, p, _btnBlocker, "Blocker", Color.FromArgb(255, 251, 191, 36));
+        DrawActionBtn(g, p, _btnSettings, "Settings", p.TextPrimary);
+        DrawActionBtn(g, p, _btnPause, _isPaused ? "Resume" : "Pause", p.UploadAccent);
+
+        // Footer: Adapter / Speed test result / Local IP
+        string leftFooter = !string.IsNullOrEmpty(_speedTestStatus)
+            ? _speedTestStatus
+            : (_snapshot?.AdapterName ?? "Detecting...");
+        if (leftFooter.Length > 34)
+            leftFooter = leftFooter[..33] + "…";
+
         string ip = _snapshot?.LocalIpAddress ?? "—";
-        if (adapter.Length > 34)
-            adapter = adapter[..33] + "…";
 
         TextRenderer.DrawText(
             g,
-            adapter,
+            leftFooter,
             _labelFont,
-            new Rectangle(pad, 254, Width - pad * 2 - 96, 18),
-            TextMuted,
-            TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            new Rectangle(pad, 298, Width - pad * 2 - 102, 20),
+            !string.IsNullOrEmpty(_speedTestStatus) ? p.DownloadAccent : p.TextMuted,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
 
         TextRenderer.DrawText(
             g,
             ip,
             _labelFont,
-            new Rectangle(Width - pad - 105, 254, 105, 18),
-            TextPrimary,
-            TextFormatFlags.Right);
+            new Rectangle(Width - pad - 105, 298, 105, 20),
+            p.TextPrimary,
+            TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
     }
 
-    private void DrawSpeedCard(Graphics g, Rectangle rect, string label, string value, Color accent)
+    private void DrawActionBtn(Graphics g, ThemePalette p, Rectangle rect, string text, Color textColor)
+    {
+        using var path = TrayIconGenerator.CreateRoundRect(rect, 6);
+        using var bg = new SolidBrush(p.CardBack);
+        g.FillPath(bg, path);
+        using var pen = new Pen(Color.FromArgb(55, p.TextMuted), 1f);
+        g.DrawPath(pen, path);
+
+        TextRenderer.DrawText(
+            g,
+            text,
+            _btnFont,
+            rect,
+            textColor,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+    }
+
+    private void DrawSpeedCard(Graphics g, ThemePalette p, Rectangle rect, string label, string value, Color accent)
     {
         using var path = TrayIconGenerator.CreateRoundRect(rect, 8);
-        using var brush = new SolidBrush(CardBg);
+        using var brush = new SolidBrush(p.CardBack);
         g.FillPath(brush, path);
 
-        using var accentBar = new SolidBrush(Color.FromArgb(200, accent));
+        using var accentBar = new SolidBrush(Color.FromArgb(220, accent));
         g.FillRectangle(accentBar, rect.X + 10, rect.Y + 8, 3, rect.Height - 16);
 
         TextRenderer.DrawText(g, label, _labelFont, new Point(rect.X + 18, rect.Y + 7), accent);
-        TextRenderer.DrawText(g, value, _metricFont, new Point(rect.X + 18, rect.Y + 23), TextPrimary);
+        TextRenderer.DrawText(g, value, _metricFont, new Point(rect.X + 18, rect.Y + 23), p.TextPrimary);
     }
 
-    private void DrawSparkline(Graphics g, Rectangle rect)
+    private void DrawSparkline(Graphics g, ThemePalette p, Rectangle rect)
     {
         using (var path = TrayIconGenerator.CreateRoundRect(rect, 8))
-        using (var bgBrush = new SolidBrush(CardBg))
+        using (var bgBrush = new SolidBrush(p.CardBack))
         {
             g.FillPath(bgBrush, path);
         }
 
-        // Subtle horizontal gridlines
-        using var gridPen = new Pen(Color.FromArgb(30, 148, 163, 184), 1f);
+        using var gridPen = new Pen(Color.FromArgb(30, p.TextMuted), 1f);
         for (int i = 1; i <= 2; i++)
         {
             int gy = rect.Y + (rect.Height * i / 3);
             g.DrawLine(gridPen, rect.X + 8, gy, rect.Right - 8, gy);
         }
 
-        double[] down = _snapshot?.DownloadHistory ?? [];
-        double[] up = _snapshot?.UploadHistory ?? [];
-
+        double[] down = _snapshot?.DownloadHistory ?? Array.Empty<double>();
+        double[] up = _snapshot?.UploadHistory ?? Array.Empty<double>();
         if (down.Length < 2)
             return;
 
-        double maxVal = 1024.0; // Minimum 1 KB/s scale floor
+        double maxVal = 1024.0;
         for (int i = 0; i < down.Length; i++)
         {
             if (down[i] > maxVal) maxVal = down[i];
@@ -268,13 +376,12 @@ public sealed class DashboardPopupForm : Form
         }
         maxVal *= 1.15;
 
-        // Draw subtle chart label
         TextRenderer.DrawText(
             g,
-            $"60s · Peak {SpeedFormatter.FormatSpeed(maxVal / 1.15, _config.UseBits)}",
+            $"60s · Peak {SpeedFormatter.FormatSpeed(maxVal / 1.15, _config.Unit)}",
             _labelFont,
             new Point(rect.X + 8, rect.Y + 4),
-            Color.FromArgb(180, TextMuted));
+            Color.FromArgb(190, p.TextMuted));
 
         int left = rect.X + 6;
         int right = rect.Right - 6;
@@ -283,8 +390,8 @@ public sealed class DashboardPopupForm : Form
         float plotW = right - left;
         float plotH = bottom - top;
 
-        PlotSeries(g, up, maxVal, left, top, plotW, plotH, UploadColor, 40);
-        PlotSeries(g, down, maxVal, left, top, plotW, plotH, DownloadColor, 65);
+        PlotSeries(g, up, maxVal, left, top, plotW, plotH, p.UploadAccent, 40);
+        PlotSeries(g, down, maxVal, left, top, plotW, plotH, p.DownloadAccent, 65);
     }
 
     private static void PlotSeries(
@@ -307,7 +414,6 @@ public sealed class DashboardPopupForm : Form
             pts[i] = new PointF(px, py);
         }
 
-        // Translucent area fill
         var poly = new PointF[values.Length + 2];
         poly[0] = new PointF(left, top + plotH);
         Array.Copy(pts, 0, poly, 1, values.Length);
@@ -320,11 +426,7 @@ public sealed class DashboardPopupForm : Form
             LinearGradientMode.Vertical);
         g.FillPolygon(fillBrush, poly);
 
-        // Crisp foreground stroke
-        using var linePen = new Pen(color, 1.6f)
-        {
-            LineJoin = LineJoin.Round
-        };
+        using var linePen = new Pen(color, 1.6f) { LineJoin = LineJoin.Round };
         g.DrawLines(linePen, pts);
     }
 
@@ -336,6 +438,7 @@ public sealed class DashboardPopupForm : Form
             _metricFont.Dispose();
             _labelFont.Dispose();
             _valueFont.Dispose();
+            _btnFont.Dispose();
         }
         base.Dispose(disposing);
     }

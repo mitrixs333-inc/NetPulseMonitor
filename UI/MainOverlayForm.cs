@@ -10,6 +10,7 @@ public sealed class MainOverlayForm : Form
     private readonly AppConfig _config;
     private double _downloadBps;
     private double _uploadBps;
+    private bool _isPaused;
     private Font _monoFont;
     private Font _arrowFont;
     private float _dpiScale = 1f;
@@ -19,11 +20,6 @@ public sealed class MainOverlayForm : Form
     private bool _wasDragged;
 
     private static readonly Color TransparentKey = Color.FromArgb(255, 1, 2, 3);
-    private static readonly Color DownloadColor = Color.FromArgb(255, 56, 189, 248);   // Sky Cyan
-    private static readonly Color UploadColor = Color.FromArgb(255, 52, 211, 153);     // Emerald
-    private static readonly Color TextPrimary = Color.FromArgb(255, 241, 245, 249);    // Slate 100
-    private static readonly Color PillBg = Color.FromArgb(232, 13, 18, 28);            // Deep Obsidian
-    private static readonly Color PillBorder = Color.FromArgb(140, 148, 163, 184);     // Subtle Slate Border
 
     public event EventHandler? OverlayClicked;
     public event EventHandler? OverlayHoverEnter;
@@ -44,10 +40,10 @@ public sealed class MainOverlayForm : Form
         BackColor = TransparentKey;
         TransparencyKey = TransparentKey;
 
-        _monoFont = CreateSpeedFont(9f);
-        _arrowFont = CreateArrowFont(8.5f);
+        _monoFont = CreateSpeedFont(_config.FontSizePt);
+        _arrowFont = CreateArrowFont(Math.Max(7.5f, _config.FontSizePt - 0.5f));
 
-        Size = new Size(104, 38);
+        Size = new Size(112, 38);
 
         MouseEnter += (_, _) => OverlayHoverEnter?.Invoke(this, EventArgs.Empty);
         MouseLeave += (_, _) => OverlayHoverLeave?.Invoke(this, EventArgs.Empty);
@@ -71,22 +67,27 @@ public sealed class MainOverlayForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        ApplyDarkModeAndStyles();
+        ApplyThemeAndAppearance();
         UpdateDpiScale();
         ApplyClickThrough(_config.ClickThrough && _config.Mode == DisplayMode.FloatingPill);
     }
 
-    private void ApplyDarkModeAndStyles()
+    public void ApplyThemeAndAppearance()
     {
+        Opacity = Math.Clamp(_config.OverlayOpacityPercent / 100.0, 0.45, 1.0);
+
+        RebuildFonts();
+
         try
         {
-            int darkMode = 1;
+            var palette = ThemePalette.Resolve(_config);
+            int darkMode = palette.IsLight ? 0 : 1;
             NativeMethods.DwmSetWindowAttribute(Handle, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
         }
-        catch
-        {
-            // Ignore on older Windows builds
-        }
+        catch { }
+
+        SyncPosition();
+        Invalidate();
     }
 
     public void ApplyClickThrough(bool enable)
@@ -96,20 +97,18 @@ public sealed class MainOverlayForm : Form
 
         nint exStyle = NativeMethods.GetWindowLongPtr(Handle, NativeMethods.GWL_EXSTYLE);
         if (enable)
-        {
             exStyle |= NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_LAYERED;
-        }
         else
-        {
             exStyle &= ~NativeMethods.WS_EX_TRANSPARENT;
-        }
+
         NativeMethods.SetWindowLongPtr(Handle, NativeMethods.GWL_EXSTYLE, exStyle);
     }
 
-    public void UpdateSpeed(double downloadBps, double uploadBps)
+    public void UpdateSpeed(double downloadBps, double uploadBps, bool isPaused)
     {
         _downloadBps = downloadBps;
         _uploadBps = uploadBps;
+        _isPaused = isPaused;
         Invalidate();
     }
 
@@ -128,7 +127,7 @@ public sealed class MainOverlayForm : Form
             EnsureFloatingLayout();
         }
 
-        if (Visible)
+        if (Visible && IsHandleCreated)
         {
             NativeMethods.SetWindowPos(
                 Handle,
@@ -168,11 +167,16 @@ public sealed class MainOverlayForm : Form
         if (Math.Abs(newScale - _dpiScale) > 0.01f)
         {
             _dpiScale = newScale;
-            _monoFont.Dispose();
-            _arrowFont.Dispose();
-            _monoFont = CreateSpeedFont(9f);
-            _arrowFont = CreateArrowFont(8.5f);
+            RebuildFonts();
         }
+    }
+
+    private void RebuildFonts()
+    {
+        _monoFont?.Dispose();
+        _arrowFont?.Dispose();
+        _monoFont = CreateSpeedFont(_config.FontSizePt);
+        _arrowFont = CreateArrowFont(Math.Max(7.5f, _config.FontSizePt - 0.5f));
     }
 
     private void SnapToTaskbar()
@@ -184,30 +188,25 @@ public sealed class MainOverlayForm : Form
             return;
         }
 
-        int width = Scale(108);
-        int height = Math.Clamp(tbRect.Height - Scale(4), Scale(32), Scale(48));
+        int extraW = (int)Math.Max(0, (_config.FontSizePt - 9f) * 8f);
+        int width = Scale(112 + extraW);
+        int height = Math.Clamp(tbRect.Height - Scale(4), Scale(32), Scale(50));
 
-        // Position immediately left of TrayNotifyWnd (clock/system tray)
         IntPtr trayNotify = NativeMethods.FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
         int x;
         int y;
 
         if (tbRect.Width >= tbRect.Height)
         {
-            // Horizontal taskbar (bottom or top)
             if (trayNotify != IntPtr.Zero && NativeMethods.GetWindowRect(trayNotify, out var trayRect))
-            {
                 x = trayRect.Left - width - Scale(6);
-            }
             else
-            {
                 x = tbRect.Right - width - Scale(180);
-            }
+
             y = tbRect.Top + (tbRect.Height - height) / 2;
         }
         else
         {
-            // Vertical taskbar (left or right edge)
             width = Math.Max(Scale(84), tbRect.Width - Scale(4));
             x = tbRect.Left + (tbRect.Width - width) / 2;
             y = trayNotify != IntPtr.Zero && NativeMethods.GetWindowRect(trayNotify, out var trayRect)
@@ -224,8 +223,9 @@ public sealed class MainOverlayForm : Form
 
     private void EnsureFloatingLayout()
     {
-        int width = Scale(120);
-        int height = Scale(42);
+        int extraW = (int)Math.Max(0, (_config.FontSizePt - 9f) * 10f);
+        int width = Scale(126 + extraW);
+        int height = Scale(44);
         if (Width != width || Height != height)
             Size = new Size(width, height);
 
@@ -237,7 +237,6 @@ public sealed class MainOverlayForm : Form
             x = _config.FloatingX.Value;
             y = _config.FloatingY.Value;
 
-            // Keep pill inside visible virtual screen bounds
             var vScreen = SystemInformation.VirtualScreen;
             x = Math.Clamp(x, vScreen.Left, Math.Max(vScreen.Left, vScreen.Right - width));
             y = Math.Clamp(y, vScreen.Top, Math.Max(vScreen.Top, vScreen.Bottom - height));
@@ -261,38 +260,40 @@ public sealed class MainOverlayForm : Form
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         g.Clear(TransparentKey);
 
+        var palette = ThemePalette.Resolve(_config);
         var rect = new Rectangle(1, 1, Width - 2, Height - 2);
         int radius = _config.Mode == DisplayMode.FloatingPill ? rect.Height / 2 : Scale(7);
 
-        using (var path = TrayIconGenerator.CreateRoundRect(rect, radius))
+        if (!palette.IsGhost)
         {
-            if (_config.Mode == DisplayMode.FloatingPill)
-            {
-                using var bgBrush = new SolidBrush(PillBg);
-                g.FillPath(bgBrush, path);
+            using var path = TrayIconGenerator.CreateRoundRect(rect, radius);
+            Color fillColor = _config.Mode == DisplayMode.FloatingPill
+                ? palette.OverlayBg
+                : Color.FromArgb(Math.Min(230, (int)palette.OverlayBg.A), palette.OverlayBg);
 
-                using var borderPen = new Pen(PillBorder, 1f);
-                g.DrawPath(borderPen, path);
-            }
-            else
+            using var bgBrush = new SolidBrush(fillColor);
+            g.FillPath(bgBrush, path);
+
+            if (palette.IsAcrylic)
             {
-                // Subtle translucent dark pill matching Windows 10/11 taskbar dark mode
-                using var bgBrush = new SolidBrush(Color.FromArgb(180, 16, 20, 28));
-                g.FillPath(bgBrush, path);
+                using var highlightPen = new Pen(Color.FromArgb(75, 255, 255, 255), 1f);
+                g.DrawPath(highlightPen, path);
+            }
+            else if (_config.Mode == DisplayMode.FloatingPill || palette.OverlayBorder.A > 0)
+            {
+                using var borderPen = new Pen(palette.OverlayBorder, 1f);
+                g.DrawPath(borderPen, path);
             }
         }
 
-        string downText = SpeedFormatter.FormatSpeed(_downloadBps, _config.UseBits);
-        string upText = SpeedFormatter.FormatSpeed(_uploadBps, _config.UseBits);
+        string downText = _isPaused ? "Paused" : SpeedFormatter.FormatSpeed(_downloadBps, _config.Unit);
+        string upText = _isPaused ? "—" : SpeedFormatter.FormatSpeed(_uploadBps, _config.Unit);
 
         int padX = _config.Mode == DisplayMode.FloatingPill ? Scale(12) : Scale(7);
         int rowHeight = Height / 2;
 
-        // Top row: Upload (↑)
-        DrawSpeedRow(g, "↑", UploadColor, upText, padX, Scale(1), Width - padX * 2, rowHeight);
-
-        // Bottom row: Download (↓)
-        DrawSpeedRow(g, "↓", DownloadColor, downText, padX, rowHeight - Scale(1), Width - padX * 2, rowHeight);
+        DrawSpeedRow(g, "↑", palette.UploadAccent, upText, palette.TextPrimary, palette.IsGhost, padX, Scale(1), Width - padX * 2, rowHeight);
+        DrawSpeedRow(g, "↓", palette.DownloadAccent, downText, palette.TextPrimary, palette.IsGhost, padX, rowHeight - Scale(1), Width - padX * 2, rowHeight);
     }
 
     private void DrawSpeedRow(
@@ -300,12 +301,25 @@ public sealed class MainOverlayForm : Form
         string arrow,
         Color arrowColor,
         string text,
+        Color textColor,
+        bool drawShadow,
         int x,
         int y,
         int width,
         int height)
     {
         var arrowRect = new Rectangle(x, y, Scale(13), height);
+        var textRect = new Rectangle(x + Scale(13), y, width - Scale(13), height);
+
+        if (drawShadow)
+        {
+            var shadowColor = Color.FromArgb(200, 0, 0, 0);
+            var sArrow = new Rectangle(arrowRect.X + 1, arrowRect.Y + 1, arrowRect.Width, arrowRect.Height);
+            var sText = new Rectangle(textRect.X + 1, textRect.Y + 1, textRect.Width, textRect.Height);
+            TextRenderer.DrawText(g, arrow, _arrowFont, sArrow, shadowColor, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, text, _monoFont, sText, shadowColor, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+        }
+
         TextRenderer.DrawText(
             g,
             arrow,
@@ -314,13 +328,12 @@ public sealed class MainOverlayForm : Form
             arrowColor,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
-        var textRect = new Rectangle(x + Scale(13), y, width - Scale(13), height);
         TextRenderer.DrawText(
             g,
             text,
             _monoFont,
             textRect,
-            TextPrimary,
+            textColor,
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
     }
 
@@ -375,7 +388,7 @@ public sealed class MainOverlayForm : Form
 
     private static Font CreateSpeedFont(float sizePt)
     {
-        string[] candidates = ["Cascadia Mono", "Consolas", "Segoe UI"];
+        string[] candidates = new[] { "Cascadia Mono", "Consolas", "Segoe UI" };
         foreach (string family in candidates)
         {
             try
@@ -384,10 +397,7 @@ public sealed class MainOverlayForm : Form
                 if (string.Equals(test.Name, family, StringComparison.OrdinalIgnoreCase))
                     return new Font(family, sizePt, FontStyle.Regular);
             }
-            catch
-            {
-                // Try next font family
-            }
+            catch { }
         }
         return new Font(SystemFonts.MessageBoxFont?.FontFamily ?? FontFamily.GenericMonospace, sizePt, FontStyle.Regular);
     }
