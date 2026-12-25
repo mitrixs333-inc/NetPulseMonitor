@@ -31,9 +31,27 @@ jobs:
           -p:EnableWindowsTargeting=true
           -o ./publish
 
-      - name: Upload standalone .exe artifact
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build Windows Installer (Setup.exe)
+        shell: pwsh
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\NetPulseSetup.iss'
+
+      - name: Upload Installer (.exe)
         uses: actions/upload-artifact@v4
         with:
-          name: NetPulseMonitor-win-x64
+          name: NetPulseMonitor-Setup-win-x64
+          path: ./installer_out/NetPulseMonitor-Setup.exe
+          if-no-files-found: error
+
+      - name: Upload Portable (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetPulseMonitor-Portable-win-x64
           path: ./publish/NetPulseMonitor.exe
           if-no-files-found: error
