@@ -20,7 +20,7 @@ public enum SpeedUnit
 
 public enum AppTheme
 {
-    Graphite,
+    Glass,
     Light,
     Black
 }
@@ -36,7 +36,7 @@ public sealed class AppConfig
     // Display & units
     public SpeedUnit Unit { get; set; } = SpeedUnit.AutoBytes;
     public DisplayMode Mode { get; set; } = DisplayMode.TaskbarDocked;
-    public AppTheme Theme { get; set; } = AppTheme.Graphite;
+    public AppTheme Theme { get; set; } = AppTheme.Glass;
     public bool AutoSyncSystemTheme { get; set; } = false;
     public int OverlayOpacityPercent { get; set; } = 92;
     public float FontSizePt { get; set; } = 9.0f;
@@ -98,7 +98,7 @@ public sealed class AppConfig
                     if (string.IsNullOrWhiteSpace(loaded.PingTarget))
                         loaded.PingTarget = "1.1.1.1";
                     if (!Enum.IsDefined(typeof(AppTheme), loaded.Theme))
-                        loaded.Theme = AppTheme.Graphite;
+                        loaded.Theme = AppTheme.Glass;
                     loaded.EnsureCurrentDay();
                     return loaded;
                 }

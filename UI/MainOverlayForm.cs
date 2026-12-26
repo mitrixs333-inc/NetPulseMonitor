@@ -1,3 +1,5 @@
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using NetPulseMonitor.Config;
@@ -11,15 +13,12 @@ public sealed class MainOverlayForm : Form
     private double _downloadBps;
     private double _uploadBps;
     private bool _isPaused;
-    private Font _monoFont;
-    private Font _arrowFont;
+    private Font _speedFont;
     private float _dpiScale = 1f;
     private bool _isDragging;
     private Point _dragStartScreen;
     private Point _dragStartForm;
     private bool _wasDragged;
-
-    private static readonly Color TransparentKey = Color.FromArgb(255, 1, 2, 3);
 
     public event EventHandler? OverlayClicked;
     public event EventHandler? OverlayHoverEnter;
@@ -37,11 +36,7 @@ public sealed class MainOverlayForm : Form
         DoubleBuffered = true;
         AutoScaleMode = AutoScaleMode.None;
         KeyPreview = false;
-        BackColor = TransparentKey;
-        TransparencyKey = TransparentKey;
-
-        _monoFont = CreateSpeedFont(_config.FontSizePt);
-        _arrowFont = CreateArrowFont(Math.Max(7.5f, _config.FontSizePt - 0.5f));
+        _speedFont = CreateSpeedFont(1f);
 
         Size = new Size(112, 38);
 
@@ -57,7 +52,7 @@ public sealed class MainOverlayForm : Form
         get
         {
             var cp = base.CreateParams;
-            cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
+            cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_LAYERED;
             return cp;
         }
     }
@@ -74,8 +69,6 @@ public sealed class MainOverlayForm : Form
 
     public void ApplyThemeAndAppearance()
     {
-        Opacity = Util.Clamp(_config.OverlayOpacityPercent / 100.0, 0.45, 1.0);
-
         RebuildFonts();
 
         try
@@ -87,7 +80,7 @@ public sealed class MainOverlayForm : Form
         catch { }
 
         SyncPosition();
-        Invalidate();
+        Render();
     }
 
     public void ApplyClickThrough(bool enable)
@@ -109,7 +102,7 @@ public sealed class MainOverlayForm : Form
         _downloadBps = downloadBps;
         _uploadBps = uploadBps;
         _isPaused = isPaused;
-        Invalidate();
+        Render();
     }
 
     public void SyncPosition()
@@ -138,6 +131,8 @@ public sealed class MainOverlayForm : Form
                 Height,
                 NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
         }
+
+        Render();
     }
 
     public void ResetPosition()
@@ -173,11 +168,12 @@ public sealed class MainOverlayForm : Form
 
     private void RebuildFonts()
     {
-        _monoFont?.Dispose();
-        _arrowFont?.Dispose();
-        _monoFont = CreateSpeedFont(_config.FontSizePt);
-        _arrowFont = CreateArrowFont(Math.Max(7.5f, _config.FontSizePt - 0.5f));
+        _speedFont?.Dispose();
+        _speedFont = CreateSpeedFont(_dpiScale);
     }
+
+    private Font CreateSpeedFont(float scale) =>
+        new("Segoe UI Semibold", Util.Clamp(_config.FontSizePt, 8f, 12f) * 1.35f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
 
     private void SnapToTaskbar()
     {
@@ -188,9 +184,8 @@ public sealed class MainOverlayForm : Form
             return;
         }
 
-        int extraW = (int)Math.Max(0, (_config.FontSizePt - 9f) * 8f);
-        int width = Scale(112 + extraW);
-        int height = Util.Clamp(tbRect.Height - Scale(4), Scale(32), Scale(50));
+        int width = Scale(206);
+        int height = Util.Clamp(tbRect.Height - Scale(6), Scale(26), Scale(32));
 
         IntPtr trayNotify = NativeMethods.FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
         int x;
@@ -208,6 +203,7 @@ public sealed class MainOverlayForm : Form
         else
         {
             width = Math.Max(Scale(84), tbRect.Width - Scale(4));
+            height = Scale(48);
             x = tbRect.Left + (tbRect.Width - width) / 2;
             y = trayNotify != IntPtr.Zero && NativeMethods.GetWindowRect(trayNotify, out var trayRect)
                 ? trayRect.Top - height - Scale(6)
@@ -223,9 +219,8 @@ public sealed class MainOverlayForm : Form
 
     private void EnsureFloatingLayout()
     {
-        int extraW = (int)Math.Max(0, (_config.FontSizePt - 9f) * 10f);
-        int width = Scale(126 + extraW);
-        int height = Scale(44);
+        int width = Scale(212);
+        int height = Scale(34);
         if (Width != width || Height != height)
             Size = new Size(width, height);
 
@@ -252,90 +247,69 @@ public sealed class MainOverlayForm : Form
             Location = new Point(x, y);
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    // Per-pixel alpha keeps edges, arrows and digits sharp over the taskbar
+    private void Render()
     {
-        base.OnPaint(e);
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        g.Clear(TransparentKey);
-
-        var palette = ThemePalette.Resolve(_config);
-        var rect = new Rectangle(1, 1, Width - 2, Height - 2);
-        int radius = _config.Mode == DisplayMode.FloatingPill ? rect.Height / 2 : Scale(7);
-
-        if (!palette.IsGhost)
+        if (!IsHandleCreated || Width < 1 || Height < 1) return;
+        var p = ThemePalette.Resolve(_config);
+        using var bmp = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(bmp))
         {
-            using var path = TrayIconGenerator.CreateRoundRect(rect, radius);
-            Color fillColor = _config.Mode == DisplayMode.FloatingPill
-                ? palette.OverlayBg
-                : Color.FromArgb(Math.Min(230, (int)palette.OverlayBg.A), palette.OverlayBg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            using var path = TrayIconGenerator.CreateRoundRect(r, Scale(9));
+            bool glass = !p.IsLight && p.FormBackSolid.R > 0;
+            using var fill = new LinearGradientBrush(new Rectangle(0, 0, Width, Height),
+                p.IsLight ? Color.FromArgb(225, 255, 255, 255) : glass ? Color.FromArgb(70, 255, 255, 255) : Color.FromArgb(235, 0, 0, 0),
+                p.IsLight ? Color.FromArgb(205, 240, 243, 248) : glass ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(235, 0, 0, 0), 90f);
+            using var rim = new Pen(p.IsLight ? Color.FromArgb(60, 0, 0, 0) : Color.FromArgb(70, 255, 255, 255));
+            g.FillPath(fill, path);
+            g.DrawPath(rim, path);
 
-            using var bgBrush = new SolidBrush(fillColor);
-            g.FillPath(bgBrush, path);
-
-            if (palette.IsAcrylic)
-            {
-                using var highlightPen = new Pen(Color.FromArgb(75, 255, 255, 255), 1f);
-                g.DrawPath(highlightPen, path);
-            }
-            else if (_config.Mode == DisplayMode.FloatingPill || palette.OverlayBorder.A > 0)
-            {
-                using var borderPen = new Pen(palette.OverlayBorder, 1f);
-                g.DrawPath(borderPen, path);
-            }
+            bool stack = Width < Scale(150);
+            int w = stack ? Width : Width / 2, h = stack ? Height / 2 : Height;
+            Segment(g, p, new Rectangle(0, 0, w, h), true, p.DownloadAccent, _downloadBps);
+            Segment(g, p, new Rectangle(stack ? 0 : w, stack ? h : 0, w, h), false, p.UploadAccent, _uploadBps);
         }
 
-        string downText = _isPaused ? "Paused" : SpeedFormatter.FormatSpeed(_downloadBps, _config.Unit);
-        string upText = _isPaused ? "—" : SpeedFormatter.FormatSpeed(_uploadBps, _config.Unit);
-
-        int padX = _config.Mode == DisplayMode.FloatingPill ? Scale(12) : Scale(7);
-        int rowHeight = Height / 2;
-
-        DrawSpeedRow(g, "↑", palette.UploadAccent, upText, palette.TextPrimary, palette.IsGhost, padX, Scale(1), Width - padX * 2, rowHeight);
-        DrawSpeedRow(g, "↓", palette.DownloadAccent, downText, palette.TextPrimary, palette.IsGhost, padX, rowHeight - Scale(1), Width - padX * 2, rowHeight);
+        IntPtr screen = GetDC(IntPtr.Zero), memory = CreateCompatibleDC(screen), hbmp = bmp.GetHbitmap(Color.FromArgb(0)), old = SelectObject(memory, hbmp);
+        var pos = new Point(Left, Top);
+        var size = Size;
+        var src = Point.Empty;
+        var blend = new Blend32 { SourceConstantAlpha = (byte)(255 * Util.Clamp(_config.OverlayOpacityPercent, 45, 100) / 100), AlphaFormat = 1 };
+        UpdateLayeredWindow(Handle, screen, ref pos, ref size, memory, ref src, 0, ref blend, 2);
+        SelectObject(memory, old);
+        DeleteObject(hbmp);
+        DeleteDC(memory);
+        ReleaseDC(IntPtr.Zero, screen);
     }
 
-    private void DrawSpeedRow(
-        Graphics g,
-        string arrow,
-        Color arrowColor,
-        string text,
-        Color textColor,
-        bool drawShadow,
-        int x,
-        int y,
-        int width,
-        int height)
+    private void Segment(Graphics g, ThemePalette p, Rectangle r, bool down, Color accent, double bps)
     {
-        var arrowRect = new Rectangle(x, y, Scale(13), height);
-        var textRect = new Rectangle(x + Scale(13), y, width - Scale(13), height);
-
-        if (drawShadow)
-        {
-            var shadowColor = Color.FromArgb(200, 0, 0, 0);
-            var sArrow = new Rectangle(arrowRect.X + 1, arrowRect.Y + 1, arrowRect.Width, arrowRect.Height);
-            var sText = new Rectangle(textRect.X + 1, textRect.Y + 1, textRect.Width, textRect.Height);
-            TextRenderer.DrawText(g, arrow, _arrowFont, sArrow, shadowColor, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, text, _monoFont, sText, shadowColor, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-        }
-
-        TextRenderer.DrawText(
-            g,
-            arrow,
-            _arrowFont,
-            arrowRect,
-            arrowColor,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-
-        TextRenderer.DrawText(
-            g,
-            text,
-            _monoFont,
-            textRect,
-            textColor,
-            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+        float d = Scale(16), x = r.X + Scale(7), cy = r.Y + r.Height / 2f;
+        using var dot = new SolidBrush(Color.FromArgb(55, accent));
+        g.FillEllipse(dot, x, cy - d / 2, d, d);
+        using var pen = new Pen(accent, 2.2f * _dpiScale) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        float cx = x + d / 2, a = Scale(4), tip = down ? cy + a : cy - a, tail = down ? cy - a : cy + a, wing = down ? tip - Scale(3) : tip + Scale(3);
+        g.DrawLine(pen, cx, tail, cx, tip);
+        g.DrawLines(pen, new[] { new PointF(cx - Scale(3), wing), new PointF(cx, tip), new PointF(cx + Scale(3), wing) });
+        using var text = new SolidBrush(p.TextPrimary);
+        using var format = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+        string value = _isPaused ? "Paused" : SpeedFormatter.FormatSpeed(bps, _config.Unit);
+        g.DrawString(value, _speedFont, text, new RectangleF(x + d + Scale(3), r.Y, r.Right - x - d - Scale(3), r.Height + 1), format);
     }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    private struct Blend32 { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+
+    [DllImport("user32.dll")] private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr dst, ref Point pos, ref Size size, IntPtr src, ref Point srcPos, int key, ref Blend32 blend, int flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
 
     private void OnOverlayMouseDown(object? sender, MouseEventArgs e)
     {
@@ -386,30 +360,11 @@ public sealed class MainOverlayForm : Form
 
     private int Scale(int px) => Math.Max(1, (int)Math.Round(px * _dpiScale));
 
-    private static Font CreateSpeedFont(float sizePt)
-    {
-        string[] candidates = new[] { "Cascadia Mono", "Consolas", "Segoe UI" };
-        foreach (string family in candidates)
-        {
-            try
-            {
-                using var test = new Font(family, sizePt, FontStyle.Regular);
-                if (string.Equals(test.Name, family, StringComparison.OrdinalIgnoreCase))
-                    return new Font(family, sizePt, FontStyle.Regular);
-            }
-            catch { }
-        }
-        return new Font(SystemFonts.MessageBoxFont?.FontFamily ?? FontFamily.GenericMonospace, sizePt, FontStyle.Regular);
-    }
-
-    private static Font CreateArrowFont(float sizePt) => new("Segoe UI", sizePt, FontStyle.Bold);
-
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            _monoFont.Dispose();
-            _arrowFont.Dispose();
+            _speedFont.Dispose();
         }
         base.Dispose(disposing);
     }
