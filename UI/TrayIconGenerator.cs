@@ -5,52 +5,12 @@ namespace NetPulseMonitor.UI;
 
 internal static class TrayIconGenerator
 {
-    public static Icon CreateIcon()
+    public static Icon CreateIcon() => CreateIcon(SystemInformation.SmallIconSize);
+
+    public static Icon CreateIcon(Size size)
     {
-        using var bmp = new Bitmap(32, 32);
-        using var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.Transparent);
-
-        using var bgPath = CreateRoundRect(new Rectangle(1, 1, 30, 30), 8);
-        using var bgBrush = new LinearGradientBrush(
-            new Rectangle(0, 0, 32, 32),
-            Color.FromArgb(255, 18, 24, 38),
-            Color.FromArgb(255, 10, 14, 24),
-            LinearGradientMode.ForwardDiagonal);
-        g.FillPath(bgBrush, bgPath);
-
-        using var borderPen = new Pen(Color.FromArgb(140, 56, 189, 248), 1.5f);
-        g.DrawPath(borderPen, bgPath);
-
-        using var downPen = new Pen(Color.FromArgb(255, 56, 189, 248), 2.8f)
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            LineJoin = LineJoin.Round
-        };
-        g.DrawLine(downPen, 11, 7, 11, 23);
-        g.DrawLines(downPen, new Point[] { new Point(6, 18), new Point(11, 24), new Point(16, 18) });
-
-        using var upPen = new Pen(Color.FromArgb(255, 52, 211, 153), 2.8f)
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            LineJoin = LineJoin.Round
-        };
-        g.DrawLine(upPen, 21, 25, 21, 9);
-        g.DrawLines(upPen, new Point[] { new Point(16, 14), new Point(21, 8), new Point(26, 14) });
-
-        IntPtr hIcon = bmp.GetHicon();
-        try
-        {
-            using var temp = Icon.FromHandle(hIcon);
-            return (Icon)temp.Clone();
-        }
-        finally
-        {
-            NativeMethods.DestroyIcon(hIcon);
-        }
+        using var stream = typeof(TrayIconGenerator).Assembly.GetManifestResourceStream("app.ico");
+        return stream is null ? (Icon)SystemIcons.Application.Clone() : new Icon(stream, size);
     }
 
     public static GraphicsPath CreateRoundRect(Rectangle rect, int radius)

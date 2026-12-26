@@ -44,7 +44,7 @@ public sealed record ThemePalette(
             Color.FromArgb(255, 11, 99, 196), Color.FromArgb(255, 10, 117, 86), Color.FromArgb(255, 21, 23, 27), Color.FromArgb(255, 86, 93, 105), false, false, true),
         AppTheme.Black => new ThemePalette("Black", Color.FromArgb(255, 0, 0, 0), Color.FromArgb(255, 16, 17, 20), Color.FromArgb(245, 0, 0, 0), Color.FromArgb(255, 42, 45, 51),
             Color.FromArgb(255, 108, 178, 255), Color.FromArgb(255, 69, 214, 170), Color.FromArgb(255, 245, 246, 247), Color.FromArgb(255, 150, 156, 166), false, false, false),
-        _ => new ThemePalette("Liquid Glass", Color.FromArgb(255, 23, 25, 30), Color.FromArgb(255, 33, 36, 43), Color.FromArgb(245, 27, 30, 36), Color.FromArgb(255, 53, 58, 68),
-            Color.FromArgb(255, 90, 169, 255), Color.FromArgb(255, 63, 208, 164), Color.FromArgb(255, 242, 243, 245), Color.FromArgb(255, 157, 163, 174), false, false, false),
+        _ => new ThemePalette("Liquid Glass", Color.FromArgb(19, 13, 32), Color.FromArgb(43, 35, 64), Color.FromArgb(19, 13, 32), Color.FromArgb(69, 58, 94),
+            Color.FromArgb(167, 139, 250), Color.FromArgb(63, 208, 164), Color.FromArgb(244, 241, 251), Color.FromArgb(185, 178, 204), false, false, false),
     };
 }

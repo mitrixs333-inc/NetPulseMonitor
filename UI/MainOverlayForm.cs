@@ -21,6 +21,7 @@ public sealed class MainOverlayForm : Form
     private bool _wasDragged;
 
     public event EventHandler? OverlayClicked;
+    public event EventHandler? DragStarted;
     public event EventHandler? OverlayHoverEnter;
     public event EventHandler? OverlayHoverLeave;
     public event EventHandler<Point>? FloatingPositionCommitted;
@@ -107,6 +108,7 @@ public sealed class MainOverlayForm : Form
 
     public void SyncPosition()
     {
+        if (_isDragging) return; // the refresh timer must not pull the pill back mid-drag
         UpdateDpiScale();
 
         if (_config.Mode == DisplayMode.TaskbarDocked)
@@ -184,7 +186,7 @@ public sealed class MainOverlayForm : Form
             return;
         }
 
-        int width = Scale(206);
+        int width = Scale(188);
         int height = Util.Clamp(tbRect.Height - Scale(6), Scale(26), Scale(32));
 
         IntPtr trayNotify = NativeMethods.FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
@@ -219,7 +221,7 @@ public sealed class MainOverlayForm : Form
 
     private void EnsureFloatingLayout()
     {
-        int width = Scale(212);
+        int width = Scale(192);
         int height = Scale(34);
         if (Width != width || Height != height)
             Size = new Size(width, height);
@@ -268,16 +270,18 @@ public sealed class MainOverlayForm : Form
             g.DrawPath(rim, path);
 
             bool stack = Width < Scale(150);
-            int w = stack ? Width : Width / 2, h = stack ? Height / 2 : Height;
-            Segment(g, p, new Rectangle(0, 0, w, h), true, p.DownloadAccent, _downloadBps);
-            Segment(g, p, new Rectangle(stack ? 0 : w, stack ? h : 0, w, h), false, p.UploadAccent, _uploadBps);
+            float gap = Scale(10), a = SegmentWidth(g, _downloadBps), b = SegmentWidth(g, _uploadBps);
+            float left = Math.Max(0, (Width - a - b - gap) / 2);
+            int h = stack ? Height / 2 : Height;
+            Segment(g, p, new RectangleF(stack ? 0 : left, 0, a, h), true, p.DownloadAccent, _downloadBps);
+            Segment(g, p, new RectangleF(stack ? 0 : left + a + gap, stack ? h : 0, b, h), false, p.UploadAccent, _uploadBps);
         }
 
         IntPtr screen = GetDC(IntPtr.Zero), memory = CreateCompatibleDC(screen), hbmp = bmp.GetHbitmap(Color.FromArgb(0)), old = SelectObject(memory, hbmp);
         var pos = new Point(Left, Top);
         var size = Size;
         var src = Point.Empty;
-        var blend = new Blend32 { SourceConstantAlpha = (byte)(255 * Util.Clamp(_config.OverlayOpacityPercent, 45, 100) / 100), AlphaFormat = 1 };
+        var blend = new Blend32 { SourceConstantAlpha = (byte)(255 * Util.Clamp(_config.OverlayOpacityPercent, 40, 100) / 100), AlphaFormat = 1 };
         UpdateLayeredWindow(Handle, screen, ref pos, ref size, memory, ref src, 0, ref blend, 2);
         SelectObject(memory, old);
         DeleteObject(hbmp);
@@ -285,9 +289,13 @@ public sealed class MainOverlayForm : Form
         ReleaseDC(IntPtr.Zero, screen);
     }
 
-    private void Segment(Graphics g, ThemePalette p, Rectangle r, bool down, Color accent, double bps)
+    private string Value(double bps) => _isPaused ? "Paused" : SpeedFormatter.FormatSpeed(bps, _config.Unit);
+
+    private float SegmentWidth(Graphics g, double bps) => Scale(19) + g.MeasureString(Value(bps), _speedFont).Width;
+
+    private void Segment(Graphics g, ThemePalette p, RectangleF r, bool down, Color accent, double bps)
     {
-        float d = Scale(16), x = r.X + Scale(7), cy = r.Y + r.Height / 2f;
+        float d = Scale(16), x = r.X, cy = r.Y + r.Height / 2f;
         using var dot = new SolidBrush(Color.FromArgb(55, accent));
         g.FillEllipse(dot, x, cy - d / 2, d, d);
         using var pen = new Pen(accent, 2.2f * _dpiScale) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
@@ -296,7 +304,7 @@ public sealed class MainOverlayForm : Form
         g.DrawLines(pen, new[] { new PointF(cx - Scale(3), wing), new PointF(cx, tip), new PointF(cx + Scale(3), wing) });
         using var text = new SolidBrush(p.TextPrimary);
         using var format = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-        string value = _isPaused ? "Paused" : SpeedFormatter.FormatSpeed(bps, _config.Unit);
+        string value = Value(bps);
         g.DrawString(value, _speedFont, text, new RectangleF(x + d + Scale(3), r.Y, r.Right - x - d - Scale(3), r.Height + 1), format);
     }
 
@@ -335,6 +343,7 @@ public sealed class MainOverlayForm : Form
         int dy = current.Y - _dragStartScreen.Y;
         if (Math.Abs(dx) > 3 || Math.Abs(dy) > 3)
         {
+            if (!_wasDragged) DragStarted?.Invoke(this, EventArgs.Empty);
             _wasDragged = true;
             Location = new Point(_dragStartForm.X + dx, _dragStartForm.Y + dy);
         }

@@ -12,6 +12,7 @@ public sealed class SettingsForm : Form
 
     public SettingsForm(AppConfig config, Action onApplied)
     {
+        _y = 60;
         _config = config;
         _p = ThemePalette.Resolve(config);
 
@@ -22,8 +23,9 @@ public sealed class SettingsForm : Form
         Font = new Font("Segoe UI", 9f);
         BackColor = _p.FormBackSolid;
         ForeColor = _p.TextPrimary;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = MinimizeBox = false;
+        FormBorderStyle = FormBorderStyle.None;
+        DoubleBuffered = true;
+        Icon = TrayIconGenerator.CreateIcon(new Size(32, 32));
         StartPosition = FormStartPosition.CenterScreen;
 
         Header("Appearance");
@@ -32,19 +34,16 @@ public sealed class SettingsForm : Form
         bool wasBits = config.Unit is SpeedUnit.AutoBits or SpeedUnit.Kbps or SpeedUnit.Mbps;
         var unit = Segments("Speed unit", wasBits ? 1 : 0, "MB/s", "Mbps");
         var mode = Segments("Position", (int)config.Mode, "Taskbar", "Floating");
-        int[] alphas = { 60, 80, 100 };
-        var opacity = Segments("Overlay opacity", Array.IndexOf(alphas, config.OverlayOpacityPercent), "60%", "80%", "100%");
-        float[] sizes = { 9f, 10f, 11.5f };
-        var size = Segments("Text size", Array.IndexOf(sizes, config.FontSizePt), "Small", "Medium", "Large");
+        var opacity = Slide("Overlay opacity", config.OverlayOpacityPercent, 40, 100, 5, v => $"{v:0}%");
+        var size = Slide("Text size", config.FontSizePt, 8, 12, 0.5, v => $"{v:0.#} pt");
         int bottom = _y;
 
         _x = 400;
-        _y = 16;
+        _y = 60;
         Header("Network");
         int[] rates = { 500, 1000, 2000 };
         var rate = Segments("Refresh every", Math.Max(0, Array.IndexOf(rates, config.PollIntervalMs)), "0.5 s", "1 s", "2 s");
-        double[] caps = { 0, 1, 5, 10 };
-        var cap = Segments("Daily limit", Array.IndexOf(caps, config.DailyCapGb), "Off", "1 GB", "5 GB", "10 GB");
+        var cap = Slide("Daily limit", config.DailyCapGb, 0, 50, 1, v => v == 0 ? "Off" : $"{v:0} GB");
         Label("Ping address");
         var target = new TextBox { Text = config.PingTarget, Bounds = new Rectangle(_x + 130, _y + 2, 210, 24), BackColor = _p.CardBack, ForeColor = _p.TextPrimary, BorderStyle = BorderStyle.FixedSingle };
         Controls.Add(target);
@@ -57,34 +56,89 @@ public sealed class SettingsForm : Form
         var startup = Toggle("Start with Windows", StartupManager.IsEnabled());
         _y = Math.Max(_y, bottom);
 
-        _y += 8;
-        var cancel = MakeButton("Cancel", 520, false);
-        var save = MakeButton("Save changes", 622, true);
-        cancel.Click += (_, _) => Close();
-        save.Click += (_, _) =>
+        _y += 12;
+        var cancel = MakeButton("Cancel", 404, 90, false);
+        var apply = MakeButton("Apply", 504, 90, false);
+        var save = MakeButton("Save changes", 604, 136, true);
+        var close = MakeButton("\u2715", 716, 30, false);
+        close.Location = new Point(716, 14);
+        Controls.Add(new Label { Text = "NetPulse Settings", AutoSize = true, BackColor = Color.Transparent, Location = new Point(18, 18), Font = new Font("Segoe UI Semibold", 12f) });
+
+        // Settings only, so reverting never touches the usage counters
+        var original = (config.Theme, config.AutoSyncSystemTheme, config.Unit, config.Mode, config.OverlayOpacityPercent, config.FontSizePt, config.PollIntervalMs, config.DailyCapGb, config.PingTarget, config.EnablePing, config.HideOnFullscreen, config.ClickThrough);
+        string State() => string.Join("|", theme(), autoTheme.Checked, unit(), mode(), opacity.Value, size.Value, rate(), cap.Value, target.Text, ping.Checked, full.Checked, click.Checked, startup.Checked);
+        string saved = State();
+        bool applied = false, done = false;
+
+        void Apply()
         {
             config.Theme = (AppTheme)theme();
             config.AutoSyncSystemTheme = autoTheme.Checked;
-            if ((unit() == 1) != wasBits) config.Unit = unit() == 1 ? SpeedUnit.AutoBits : SpeedUnit.AutoBytes;
+            config.Unit = (unit() == 1) == wasBits ? original.Unit : unit() == 1 ? SpeedUnit.AutoBits : SpeedUnit.AutoBytes;
             config.Mode = (DisplayMode)mode();
-            if (opacity() >= 0) config.OverlayOpacityPercent = alphas[opacity()];
-            if (size() >= 0) config.FontSizePt = sizes[size()];
+            config.OverlayOpacityPercent = (int)opacity.Value;
+            config.FontSizePt = (float)size.Value;
             config.PollIntervalMs = rates[rate()];
-            if (cap() >= 0) config.DailyCapGb = caps[cap()];
+            if (config.DailyCapGb != cap.Value) config.DailyCapAlertedToday = config.DailyCapWarnedToday = false;
+            config.DailyCapGb = cap.Value;
             config.PingTarget = string.IsNullOrWhiteSpace(target.Text) ? "1.1.1.1" : target.Text.Trim();
             config.EnablePing = ping.Checked;
             config.HideOnFullscreen = full.Checked;
             config.ClickThrough = click.Checked;
+            applied = true;
+            onApplied();
+        }
+
+        void Commit()
+        {
+            Apply();
             StartupManager.SetEnabled(startup.Checked);
             config.Save();
+            done = true;
+        }
+
+        void Revert()
+        {
+            (config.Theme, config.AutoSyncSystemTheme, config.Unit, config.Mode, config.OverlayOpacityPercent, config.FontSizePt, config.PollIntervalMs, config.DailyCapGb, config.PingTarget, config.EnablePing, config.HideOnFullscreen, config.ClickThrough) = original;
             onApplied();
-            Close();
+        }
+
+        apply.Click += (_, _) => Apply();
+        save.Click += (_, _) => { Commit(); Close(); };
+        cancel.Click += (_, _) => Close();
+        close.Click += (_, _) => Close();
+        FormClosing += (_, e) =>
+        {
+            if (done) return;
+            if (State() != saved && e.CloseReason == CloseReason.UserClosing)
+            {
+                var answer = MessageBox.Show(this, "Save your changes?", "NetPulse Settings", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (answer == DialogResult.Cancel) { e.Cancel = true; return; }
+                if (answer == DialogResult.Yes) { Commit(); return; }
+            }
+            if (applied) Revert();
         };
         AcceptButton = save;
         CancelButton = cancel;
         ClientSize = new Size(760, _y + 50);
         ResumeLayout(false);
         PerformLayout();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        base.OnPaintBackground(e);
+        using var sheen = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, Width, 121), Color.FromArgb(_p.IsLight ? 0 : 34, 167, 139, 250), Color.FromArgb(0, 167, 139, 250), 90f);
+        e.Graphics.FillRectangle(sheen, 0, 0, Width, 120);
+        using var rim = new Pen(_p.OverlayBorder);
+        e.Graphics.DrawRectangle(rim, 0, 0, Width - 1, Height - 1);
+    }
+
+    // Borderless window: drag it from any empty area
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == 0x84 && (int)m.Result == 1) m.Result = (IntPtr)2;
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -96,12 +150,21 @@ public sealed class SettingsForm : Form
 
     private void Header(string text)
     {
-        Controls.Add(new Label { Text = text, AutoSize = true, Location = new Point(_x - 2, _y), Font = new Font("Segoe UI Semibold", 11f) });
+        Controls.Add(new Label { Text = text, AutoSize = true, BackColor = Color.Transparent, Location = new Point(_x - 2, _y), Font = new Font("Segoe UI Semibold", 11f), ForeColor = _p.DownloadAccent });
         _y += 34;
     }
 
     private void Label(string text) =>
-        Controls.Add(new Label { Text = text, Bounds = new Rectangle(_x, _y + 5, 128, 20), ForeColor = _p.TextMuted });
+        Controls.Add(new Label { Text = text, BackColor = Color.Transparent, Bounds = new Rectangle(_x, _y + 5, 128, 20) });
+
+    private Slider Slide(string label, double value, double min, double max, double step, Func<double, string> format)
+    {
+        Label(label);
+        var c = new Slider(_p, value, min, max, step, format) { Bounds = new Rectangle(_x + 130, _y, 210, 30), AccessibleName = label };
+        Controls.Add(c);
+        _y += 40;
+        return c;
+    }
 
     // Radio buttons drawn as one segmented track, so keyboard and screen readers still work
     private Func<int> Segments(string label, int selected, params string[] options)
@@ -128,12 +191,9 @@ public sealed class SettingsForm : Form
         return c;
     }
 
-    private Button MakeButton(string text, int x, bool primary)
+    private Button MakeButton(string text, int x, int width, bool primary)
     {
-        var b = new Button { Text = text, Bounds = new Rectangle(x, _y, primary ? 118 : 94, 34), FlatStyle = FlatStyle.Flat, BackColor = primary ? Color.FromArgb(37, 102, 204) : _p.CardBack, ForeColor = primary ? Color.White : _p.TextPrimary };
-        b.FlatAppearance.BorderSize = 0;
-        using (var shape = TrayIconGenerator.CreateRoundRect(new Rectangle(Point.Empty, b.Size), 8))
-            b.Region = new Region(shape);
+        var b = new ActionButton(primary ? Color.FromArgb(109, 40, 217) : _p.CardBack, primary ? Color.White : _p.TextPrimary, _p.FormBackSolid) { Text = text, Bounds = new Rectangle(x, _y, width, 34) };
         Controls.Add(b);
         return b;
     }

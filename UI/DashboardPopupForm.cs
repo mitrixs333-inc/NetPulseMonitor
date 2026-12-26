@@ -14,7 +14,9 @@ public sealed class DashboardPopupForm : Form
     private bool _isSpeedTesting;
     private float _s = 1f;
 
-    private const int W = 340, H = 340;
+    private const int W = 340, H = 368;
+    private int _phase;
+    private readonly Icon _logo = TrayIconGenerator.CreateIcon(new Size(48, 48));
     private readonly Font _title = F("Segoe UI Semibold", 15);
     private readonly Font _big = F("Segoe UI Semibold", 24);
     private readonly Font _value = F("Segoe UI Semibold", 14);
@@ -153,11 +155,17 @@ public sealed class DashboardPopupForm : Form
         else if (BtnTest.Contains(p) && !_isSpeedTesting)
         {
             _isSpeedTesting = true;
-            _speedTestStatus = "";
+            _phase = 1;
+            _speedTestStatus = "Testing download\u2026";
             Invalidate();
             var (ok, bps, _) = await SpeedTester.RunQuickDownloadTestAsync();
+            _phase = 2;
+            _speedTestStatus = "Testing upload\u2026";
+            Invalidate();
+            double up = await SpeedTester.RunUploadTestAsync();
             _isSpeedTesting = false;
-            _speedTestStatus = ok ? $"Download test: {SpeedFormatter.FormatSpeed(bps, _config.Unit)}" : "Test failed. Check your connection.";
+            string Show(bool good, double v) => good ? SpeedFormatter.FormatSpeed(v, _config.Unit) : "failed";
+            _speedTestStatus = $"\u2193 {Show(ok, bps)}     \u2191 {Show(up >= 0, up)}";
             Invalidate();
         }
     }
@@ -175,7 +183,7 @@ public sealed class DashboardPopupForm : Form
         if (glass)
         {
             if (_backdrop != null) g.DrawImage(_backdrop, all);
-            using var tint = new SolidBrush(Color.FromArgb(_backdrop != null ? 178 : 255, 22, 28, 40));
+            using var tint = new SolidBrush(Color.FromArgb(_backdrop != null ? 178 : 255, 18, 12, 30));
             g.FillRectangle(tint, all);
             using var sheen = new LinearGradientBrush(new Rectangle(0, 0, W, 111), Color.FromArgb(46, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f);
             g.FillRectangle(sheen, 0, 0, W, 110);
@@ -193,7 +201,8 @@ public sealed class DashboardPopupForm : Form
         using var middle = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
         using var trim = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
 
-        g.DrawString("NetPulse", _title, text, 18, 14);
+        g.DrawIcon(_logo, new Rectangle(18, 14, 20, 20));
+        g.DrawString("NetPulse", _title, text, 42, 14);
         if (_config.EnablePing)
             g.DrawString(_snapshot?.PingMs is int ms ? $"Ping {ms} ms" : "No ping reply", _small, muted, new RectangleF(120, 17, 180, 18), right);
         using (var x = new Pen(BtnClose.Contains(_mouse) ? p.TextPrimary : muted.Color, 1.6f))
@@ -209,6 +218,11 @@ public sealed class DashboardPopupForm : Form
         g.DrawString(Speed(_snapshot?.UploadBytesPerSec ?? 0), _big, text, 176, 63);
 
         g.DrawLine(line, 20, 188, 320, 188);
+        using (var grid = new Pen(Color.FromArgb(18, p.TextPrimary)))
+        {
+            g.DrawLine(grid, 20, 156, 320, 156);
+            g.DrawLine(grid, 20, 125, 320, 125);
+        }
         if (_snapshot != null)
         {
             // 100 KB/s floor, so background chatter stays flat
@@ -220,10 +234,13 @@ public sealed class DashboardPopupForm : Form
 
         ulong today = _config.TodayDownloadBytes + _config.TodayUploadBytes;
         ulong session = (_snapshot?.SessionDownloadBytes ?? 0) + (_snapshot?.SessionUploadBytes ?? 0);
-        g.DrawString("Used today", _small, muted, 18, 202);
-        g.DrawString(SpeedFormatter.FormatBytes(today), _value, text, 18, 219);
-        g.DrawString("This session", _small, muted, 178, 202);
-        g.DrawString(SpeedFormatter.FormatBytes(session), _value, text, 178, 219);
+        string[] names = { "Today", "7 days", "30 days", "Session" };
+        ulong[] totals = { today, _config.UsageForDays(7), _config.UsageForDays(30), session };
+        for (int i = 0; i < 4; i++)
+        {
+            g.DrawString(names[i], _small, muted, 18 + i * 78, 202);
+            g.DrawString(SpeedFormatter.FormatBytes(totals[i]), _value, text, 18 + i * 78, 219);
+        }
         if (_config.DailyCapGb > 0)
         {
             float pct = (float)Math.Min(1, today / (_config.DailyCapGb * 1073741824.0));
@@ -239,14 +256,21 @@ public sealed class DashboardPopupForm : Form
 
         string adapter = _snapshot?.AdapterName ?? "Detecting\u2026";
         if (adapter.IndexOf("Wireless", StringComparison.OrdinalIgnoreCase) >= 0 || adapter.IndexOf("Wi-Fi", StringComparison.OrdinalIgnoreCase) >= 0) adapter = "Wi-Fi";
-        g.DrawString(_speedTestStatus.Length > 0 ? _speedTestStatus : adapter, _small, muted, new RectangleF(18, 317, 200, 17), trim);
-        g.DrawString(_snapshot?.LocalIpAddress ?? "", _small, muted, new RectangleF(220, 317, 102, 17), right);
+        if (_isSpeedTesting)
+        {
+            using var track = new SolidBrush(line.Color);
+            g.FillRectangle(track, 20, 314, 300, 3);
+            g.FillRectangle(down, 20, 314, _phase == 1 ? 150 : 280, 3);
+        }
+        g.DrawString(_speedTestStatus.Length > 0 ? _speedTestStatus : "No speed test yet", _small, _speedTestStatus.Length > 0 ? text : muted, new RectangleF(18, 320, 304, 17), trim);
+        g.DrawString(adapter, _small, muted, new RectangleF(18, 345, 200, 17), trim);
+        g.DrawString(_snapshot?.LocalIpAddress ?? "", _small, muted, new RectangleF(220, 345, 102, 17), right);
 
         void Button(Rectangle r, string label, int icon, bool primary)
         {
             bool hover = r.Contains(_mouse);
             Color fill = primary
-                ? (hover ? Color.FromArgb(52, 120, 224) : Color.FromArgb(37, 102, 204))
+                ? (hover ? Color.FromArgb(124, 58, 237) : Color.FromArgb(109, 40, 217))
                 : Color.FromArgb(hover ? 42 : 20, p.IsLight ? Color.Black : Color.White);
             if (hover && _down) fill = ControlPaint.Dark(fill, 0.05f);
             using var path = TrayIconGenerator.CreateRoundRect(r, 8);

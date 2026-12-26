@@ -43,4 +43,18 @@ public static class SpeedTester
             return (false, 0, ex.Message);
         }
     }
+
+    public static async Task<double> RunUploadTestAsync()
+    {
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            using var content = new ByteArrayContent(new byte[4_000_000]);
+            using var response = await client.PostAsync("https://speed.cloudflare.com/__up", content);
+            response.EnsureSuccessStatusCode();
+            return 4_000_000 / watch.Elapsed.TotalSeconds;
+        }
+        catch { return -1; }
+    }
 }

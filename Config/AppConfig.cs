@@ -25,6 +25,12 @@ public enum AppTheme
     Black
 }
 
+public sealed class DayUsage
+{
+    public string Date { get; set; } = "";
+    public ulong Bytes { get; set; }
+}
+
 public sealed class AppConfig
 {
     
@@ -57,12 +63,27 @@ public sealed class AppConfig
     public ulong TodayDownloadBytes { get; set; } = 0;
     public ulong TodayUploadBytes { get; set; } = 0;
 
+    public bool DailyCapWarnedToday { get; set; }
+    public List<DayUsage> History { get; set; } = new List<DayUsage>();
+
+    public ulong UsageForDays(int days)
+    {
+        string from = DateTime.Now.AddDays(1 - days).ToString("yyyy-MM-dd");
+        ulong total = TodayDownloadBytes + TodayUploadBytes;
+        foreach (var d in History)
+            if (string.CompareOrdinal(d.Date, from) >= 0) total += d.Bytes;
+        return total;
+    }
+
     public void EnsureCurrentDay()
     {
         string today = DateTime.Now.ToString("yyyy-MM-dd");
         if (!string.Equals(UsageDate, today, StringComparison.Ordinal))
         {
+            History.Add(new DayUsage { Date = UsageDate, Bytes = TodayDownloadBytes + TodayUploadBytes });
+            if (History.Count > 31) History.RemoveAt(0);
             UsageDate = today;
+            DailyCapWarnedToday = false;
             TodayDownloadBytes = 0;
             TodayUploadBytes = 0;
             DailyCapAlertedToday = false;
@@ -93,7 +114,7 @@ public sealed class AppConfig
                         >= 2000 => 2000,
                         _ => 1000
                     };
-                    loaded.OverlayOpacityPercent = Util.Clamp(loaded.OverlayOpacityPercent, 45, 100);
+                    loaded.OverlayOpacityPercent = Util.Clamp(loaded.OverlayOpacityPercent, 40, 100);
                     loaded.FontSizePt = Util.Clamp(loaded.FontSizePt, 7.5f, 12.5f);
                     if (string.IsNullOrWhiteSpace(loaded.PingTarget))
                         loaded.PingTarget = "1.1.1.1";

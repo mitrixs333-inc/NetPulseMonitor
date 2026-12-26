@@ -43,6 +43,13 @@ public sealed class SystemTrayAppContext : ApplicationContext
         _overlay.OverlayHoverEnter += OnOverlayHoverEnter;
         _overlay.OverlayHoverLeave += OnOverlayHoverLeave;
         _overlay.FloatingPositionCommitted += OnFloatingPositionCommitted;
+        _overlay.DragStarted += (_, _) =>
+        {
+            _hoverOpenTimer.Stop();
+            _hoverCloseTimer.Stop();
+            _pinnedByClick = false;
+            _dashboard.Hide();
+        };
 
         _dashboard.SettingsRequested += (_, _) => OpenSettings();
         _dashboard.PauseToggled += (_, _) => TogglePause();
@@ -303,6 +310,13 @@ public sealed class SystemTrayAppContext : ApplicationContext
 
     private void CheckDailyDataCap()
     {
+        double used = _config.TodayDownloadBytes + _config.TodayUploadBytes;
+        double limit = _config.DailyCapGb * 1073741824.0;
+        if (limit > 0 && !_config.DailyCapWarnedToday && !_config.DailyCapAlertedToday && used >= limit * 0.8 && used < limit)
+        {
+            _config.DailyCapWarnedToday = true;
+            _trayIcon.ShowBalloonTip(5000, "NetPulse", $"80% of today's {_config.DailyCapGb:0.#} GB limit used.", ToolTipIcon.Info);
+        }
         if (_config.DailyCapGb <= 0 || _config.DailyCapAlertedToday)
             return;
 
