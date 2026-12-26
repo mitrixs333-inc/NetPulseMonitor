@@ -1,3 +1,4 @@
+global using System.Net.Http;
 global using System.Drawing;
 global using System.Windows.Forms;
 
