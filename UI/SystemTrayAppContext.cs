@@ -14,10 +14,9 @@ public sealed class SystemTrayAppContext : ApplicationContext
     private readonly System.Windows.Forms.Timer _pollTimer;
     private readonly System.Windows.Forms.Timer _positionTimer;
     private readonly System.Windows.Forms.Timer _hoverCloseTimer;
-    private readonly System.Windows.Forms.Timer _focusTimer;
+    private readonly System.Windows.Forms.Timer _hoverOpenTimer;
 
     private SettingsForm? _settingsForm;
-    private BlockerForm? _blockerForm;
 
     private ToolStripMenuItem _modeDockedMenuItem = null!;
     private ToolStripMenuItem _modeFloatingMenuItem = null!;
@@ -30,7 +29,6 @@ public sealed class SystemTrayAppContext : ApplicationContext
     private bool _isHiddenForFullscreen;
     private bool _pinnedByClick;
     private bool _isPaused;
-    private DateTime? _focusEndsAt;
 
     public SystemTrayAppContext()
     {
@@ -47,7 +45,6 @@ public sealed class SystemTrayAppContext : ApplicationContext
         _overlay.FloatingPositionCommitted += OnFloatingPositionCommitted;
 
         _dashboard.SettingsRequested += (_, _) => OpenSettings();
-        _dashboard.BlockerRequested += (_, _) => OpenBlocker();
         _dashboard.PauseToggled += (_, _) => TogglePause();
 
         _trayIcon = new NotifyIcon
@@ -68,8 +65,19 @@ public sealed class SystemTrayAppContext : ApplicationContext
         _hoverCloseTimer = new System.Windows.Forms.Timer { Interval = 260 };
         _hoverCloseTimer.Tick += OnHoverCloseTick;
 
-        _focusTimer = new System.Windows.Forms.Timer { Interval = 5000 };
-        _focusTimer.Tick += OnFocusTimerTick;
+        _hoverOpenTimer = new System.Windows.Forms.Timer { Interval = 350 };
+        _hoverOpenTimer.Tick += (_, _) =>
+        {
+            _hoverOpenTimer.Stop();
+            if (!_dashboard.Visible) _dashboard.ShowNear(_overlay.Bounds);
+        };
+        _dashboard.Deactivate += (_, _) =>
+        {
+            // Clicking outside (or Esc) closes a pinned dashboard
+            if (_overlay.Bounds.Contains(Cursor.Position)) return;
+            _pinnedByClick = false;
+            _dashboard.Hide();
+        };
 
         _overlay.Show();
         _overlay.ApplyThemeAndAppearance();
@@ -87,12 +95,11 @@ public sealed class SystemTrayAppContext : ApplicationContext
 
         menu.Items.Add(new ToolStripMenuItem("Show Dashboard", null, (_, _) => ToggleDashboardClick()));
         menu.Items.Add(new ToolStripMenuItem("Settings...", null, (_, _) => OpenSettings()));
-        menu.Items.Add(new ToolStripMenuItem("Website & App Blocker...", null, (_, _) => OpenBlocker()));
         menu.Items.Add(new ToolStripSeparator());
 
         // Quick Units Submenu
         var unitsMenu = new ToolStripMenuItem("Speed Unit");
-        foreach (SpeedUnit u in Enum.GetValues<SpeedUnit>())
+        foreach (SpeedUnit u in (SpeedUnit[])Enum.GetValues(typeof(SpeedUnit)))
         {
             SpeedUnit captured = u;
             var item = new ToolStripMenuItem(SpeedFormatter.GetUnitDisplayName(u), null, (_, _) =>
@@ -113,7 +120,7 @@ public sealed class SystemTrayAppContext : ApplicationContext
 
         // Quick Themes Submenu
         var themesMenu = new ToolStripMenuItem("Theme");
-        foreach (AppTheme t in Enum.GetValues<AppTheme>())
+        foreach (AppTheme t in (AppTheme[])Enum.GetValues(typeof(AppTheme)))
         {
             AppTheme captured = t;
             var item = new ToolStripMenuItem(ThemePalette.Get(t).DisplayName, null, (_, _) =>
@@ -249,45 +256,11 @@ public sealed class SystemTrayAppContext : ApplicationContext
         _settingsForm.Show();
     }
 
-    private void OpenBlocker()
-    {
-        _dashboard.Hide();
-        _pinnedByClick = false;
-
-        if (_blockerForm is { IsDisposed: false })
-        {
-            _blockerForm.BringToFront();
-            _blockerForm.Activate();
-            return;
-        }
-
-        _blockerForm = new BlockerForm(_config, StartFocusMode);
-        _blockerForm.FormClosed += (_, _) => _blockerForm = null;
-        _blockerForm.Show();
-    }
-
-    private void StartFocusMode(int minutes)
-    {
-        _focusEndsAt = DateTime.Now.AddMinutes(minutes);
-        _focusTimer.Start();
-        _trayIcon.ShowBalloonTip(3000, "Focus Mode Started", $"Blocked sites will auto-unlock in {minutes} minutes.", ToolTipIcon.Info);
-    }
-
-    private void OnFocusTimerTick(object? sender, EventArgs e)
-    {
-        if (_focusEndsAt.HasValue && DateTime.Now >= _focusEndsAt.Value)
-        {
-            _focusTimer.Stop();
-            _focusEndsAt = null;
-            BlockerService.ApplyWebsiteBlocks(Array.Empty<string>());
-            _trayIcon.ShowBalloonTip(4000, "Focus Mode Complete", "Website blocks have been cleared automatically.", ToolTipIcon.Info);
-        }
-    }
-
     private void TogglePause()
     {
         _isPaused = !_isPaused;
         _overlay.UpdateSpeed(0, 0, _isPaused);
+        _dashboard.SetPaused(_isPaused);
         RefreshMenuChecks();
     }
 
@@ -317,7 +290,7 @@ public sealed class SystemTrayAppContext : ApplicationContext
 
         string tip = $"↓ {SpeedFormatter.FormatSpeed(snap.DownloadBytesPerSec, _config.Unit)}  ↑ {SpeedFormatter.FormatSpeed(snap.UploadBytesPerSec, _config.Unit)}";
         if (tip.Length > 63)
-            tip = tip[..63];
+            tip = tip.Substring(0, 63);
         _trayIcon.Text = tip;
 
         _ticksSinceSave++;
@@ -380,18 +353,21 @@ public sealed class SystemTrayAppContext : ApplicationContext
         }
 
         _pinnedByClick = true;
+        _hoverOpenTimer.Stop();
         _dashboard.ShowNear(_overlay.Bounds);
+        _dashboard.Activate();
     }
 
     private void OnOverlayHoverEnter(object? sender, EventArgs e)
     {
         _hoverCloseTimer.Stop();
         if (!_dashboard.Visible)
-            _dashboard.ShowNear(_overlay.Bounds);
+            _hoverOpenTimer.Start();
     }
 
     private void OnOverlayHoverLeave(object? sender, EventArgs e)
     {
+        _hoverOpenTimer.Stop();
         if (!_pinnedByClick)
             _hoverCloseTimer.Start();
     }
@@ -425,11 +401,10 @@ public sealed class SystemTrayAppContext : ApplicationContext
         _pollTimer.Stop();
         _positionTimer.Stop();
         _hoverCloseTimer.Stop();
-        _focusTimer.Stop();
+        _hoverOpenTimer.Stop();
         _config.Save();
 
         _settingsForm?.Close();
-        _blockerForm?.Close();
         _trayIcon.Visible = false;
         _dashboard.Close();
         _overlay.Close();
@@ -441,7 +416,7 @@ public sealed class SystemTrayAppContext : ApplicationContext
         _pollTimer.Dispose();
         _positionTimer.Dispose();
         _hoverCloseTimer.Dispose();
-        _focusTimer.Dispose();
+        _hoverOpenTimer.Dispose();
 
         ExitThread();
     }

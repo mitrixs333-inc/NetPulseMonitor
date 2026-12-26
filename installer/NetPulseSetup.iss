@@ -1,5 +1,5 @@
 #define MyAppName "NetPulse Monitor"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.1.0"
 #define MyAppPublisher "NetPulse"
 #define MyAppExeName "NetPulseMonitor.exe"
 
@@ -12,7 +12,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 LicenseFile=..\LICENSE.txt
 OutputDir=..\installer_out
-OutputBaseFilename=NetPulseMonitor-v2.0-Setup
+OutputBaseFilename=NetPulseMonitor-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -27,7 +27,7 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 Name: "autostart"; Description: "Start {#MyAppName} automatically with &Windows"; GroupDescription: "Startup:"
 
 [Files]
-Source: "..\publish_portable\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\bin\Release\net48\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

@@ -30,7 +30,7 @@ public static class StartupManager
 
             if (enabled)
             {
-                string exePath = Environment.ProcessPath ?? Application.ExecutablePath;
+                string exePath = Application.ExecutablePath;
                 key.SetValue(AppValueName, $"\"{exePath}\"");
             }
             else

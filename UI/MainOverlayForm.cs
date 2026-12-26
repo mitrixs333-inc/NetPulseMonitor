@@ -74,7 +74,7 @@ public sealed class MainOverlayForm : Form
 
     public void ApplyThemeAndAppearance()
     {
-        Opacity = Math.Clamp(_config.OverlayOpacityPercent / 100.0, 0.45, 1.0);
+        Opacity = Util.Clamp(_config.OverlayOpacityPercent / 100.0, 0.45, 1.0);
 
         RebuildFonts();
 
@@ -161,7 +161,7 @@ public sealed class MainOverlayForm : Form
         }
         catch
         {
-            newScale = DeviceDpi / 96f;
+            newScale = 1f;
         }
 
         if (Math.Abs(newScale - _dpiScale) > 0.01f)
@@ -190,7 +190,7 @@ public sealed class MainOverlayForm : Form
 
         int extraW = (int)Math.Max(0, (_config.FontSizePt - 9f) * 8f);
         int width = Scale(112 + extraW);
-        int height = Math.Clamp(tbRect.Height - Scale(4), Scale(32), Scale(50));
+        int height = Util.Clamp(tbRect.Height - Scale(4), Scale(32), Scale(50));
 
         IntPtr trayNotify = NativeMethods.FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
         int x;
@@ -238,8 +238,8 @@ public sealed class MainOverlayForm : Form
             y = _config.FloatingY.Value;
 
             var vScreen = SystemInformation.VirtualScreen;
-            x = Math.Clamp(x, vScreen.Left, Math.Max(vScreen.Left, vScreen.Right - width));
-            y = Math.Clamp(y, vScreen.Top, Math.Max(vScreen.Top, vScreen.Bottom - height));
+            x = Util.Clamp(x, vScreen.Left, Math.Max(vScreen.Left, vScreen.Right - width));
+            y = Util.Clamp(y, vScreen.Top, Math.Max(vScreen.Top, vScreen.Bottom - height));
         }
         else
         {

@@ -23,7 +23,7 @@ public sealed class NetworkEngine
     public const int HistoryCapacity = 60;
 
     private static readonly string[] ExcludedKeywords =
-    [
+    {
         "loopback",
         "hyper-v",
         "vethernet",
@@ -53,13 +53,15 @@ public sealed class NetworkEngine
         "npcap",
         "lightweight filter",
         "kernel debug"
-    ];
+    };
 
     private readonly Stopwatch _stopwatch = new();
     private readonly double[] _downloadHistory = new double[HistoryCapacity];
     private readonly double[] _uploadHistory = new double[HistoryCapacity];
     private int _historyIndex;
     private bool _hasBaseline;
+    private static string _adapterSet = "";
+    private string _prevAdapterSet = "";
 
     private ulong _prevTotalInBytes;
     private ulong _prevTotalOutBytes;
@@ -92,7 +94,11 @@ public sealed class NetworkEngine
         ulong deltaIn = 0;
         ulong deltaOut = 0;
 
-        if (_hasBaseline && elapsedSeconds > 0.05)
+        // An adapter joining or leaving changes the totals; do not count that jump as traffic
+        bool sameAdapters = _adapterSet == _prevAdapterSet;
+        _prevAdapterSet = _adapterSet;
+
+        if (_hasBaseline && sameAdapters && elapsedSeconds > 0.05)
         {
             // Protect against counter reset or adapter reconnect
             if (currentIn >= _prevTotalInBytes)
@@ -164,7 +170,7 @@ public sealed class NetworkEngine
 
     private void TriggerPingIfDue(string target)
     {
-        long nowTick = Environment.TickCount64;
+        long nowTick = (Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency);
         if (nowTick - _lastPingTick < 2500)
             return;
 
@@ -245,6 +251,7 @@ public sealed class NetworkEngine
 
             ulong maxActivity = 0;
             bool anyValid = false;
+            var ids = new System.Text.StringBuilder();
 
             for (uint i = 0; i < numEntries; i++)
             {
@@ -283,6 +290,7 @@ public sealed class NetworkEngine
                 totalIn += row->InOctets;
                 totalOut += row->OutOctets;
                 anyValid = true;
+                ids.Append(row->InterfaceIndex).Append(',');
 
                 ulong combined = row->InOctets + row->OutOctets;
                 bool hasIp = ipMap.TryGetValue(row->InterfaceIndex, out var ipInfo);
@@ -297,6 +305,7 @@ public sealed class NetworkEngine
                 }
             }
 
+            _adapterSet = ids.ToString();
             return anyValid;
         }
         finally
@@ -424,7 +433,7 @@ public sealed class NetworkEngine
         string combined = $"{description} {alias}".ToLowerInvariant();
         foreach (string keyword in ExcludedKeywords)
         {
-            if (combined.Contains(keyword, StringComparison.Ordinal))
+            if (combined.IndexOf(keyword, StringComparison.Ordinal) >= 0)
                 return true;
         }
         return false;

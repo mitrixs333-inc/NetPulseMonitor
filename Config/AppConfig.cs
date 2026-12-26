@@ -1,4 +1,4 @@
-using System.Text.Json;
+using System.Web.Script.Serialization;
 
 namespace NetPulseMonitor.Config;
 
@@ -20,23 +20,14 @@ public enum SpeedUnit
 
 public enum AppTheme
 {
-    ObsidianGlass,
-    FrostedAcrylic,
-    PureGhost,
-    NordFrost,
-    OledAmber,
-    CrimsonPulse,
-    DaylightFrost
+    Graphite,
+    Light,
+    Black
 }
 
 public sealed class AppConfig
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
-
+    
     public static string ConfigDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NetPulseMonitor");
 
@@ -45,7 +36,7 @@ public sealed class AppConfig
     // Display & units
     public SpeedUnit Unit { get; set; } = SpeedUnit.AutoBytes;
     public DisplayMode Mode { get; set; } = DisplayMode.TaskbarDocked;
-    public AppTheme Theme { get; set; } = AppTheme.ObsidianGlass;
+    public AppTheme Theme { get; set; } = AppTheme.Graphite;
     public bool AutoSyncSystemTheme { get; set; } = false;
     public int OverlayOpacityPercent { get; set; } = 92;
     public float FontSizePt { get; set; } = 9.0f;
@@ -65,10 +56,6 @@ public sealed class AppConfig
     public string UsageDate { get; set; } = DateTime.Now.ToString("yyyy-MM-dd");
     public ulong TodayDownloadBytes { get; set; } = 0;
     public ulong TodayUploadBytes { get; set; } = 0;
-
-    // Blocker settings
-    public List<string> BlockedDomains { get; set; } = new();
-    public List<string> BlockedAppPaths { get; set; } = new();
 
     public void EnsureCurrentDay()
     {
@@ -97,7 +84,7 @@ public sealed class AppConfig
             if (File.Exists(ConfigFilePath))
             {
                 string json = File.ReadAllText(ConfigFilePath);
-                var loaded = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
+                var loaded = new JavaScriptSerializer().Deserialize<AppConfig>(json);
                 if (loaded is not null)
                 {
                     loaded.PollIntervalMs = loaded.PollIntervalMs switch
@@ -106,12 +93,12 @@ public sealed class AppConfig
                         >= 2000 => 2000,
                         _ => 1000
                     };
-                    loaded.OverlayOpacityPercent = Math.Clamp(loaded.OverlayOpacityPercent, 45, 100);
-                    loaded.FontSizePt = Math.Clamp(loaded.FontSizePt, 7.5f, 12.5f);
+                    loaded.OverlayOpacityPercent = Util.Clamp(loaded.OverlayOpacityPercent, 45, 100);
+                    loaded.FontSizePt = Util.Clamp(loaded.FontSizePt, 7.5f, 12.5f);
                     if (string.IsNullOrWhiteSpace(loaded.PingTarget))
                         loaded.PingTarget = "1.1.1.1";
-                    loaded.BlockedDomains ??= new List<string>();
-                    loaded.BlockedAppPaths ??= new List<string>();
+                    if (!Enum.IsDefined(typeof(AppTheme), loaded.Theme))
+                        loaded.Theme = AppTheme.Graphite;
                     loaded.EnsureCurrentDay();
                     return loaded;
                 }
@@ -131,9 +118,12 @@ public sealed class AppConfig
         {
             Directory.CreateDirectory(ConfigDirectory);
             string tempPath = ConfigFilePath + ".tmp";
-            string json = JsonSerializer.Serialize(this, JsonOptions);
+            string json = new JavaScriptSerializer().Serialize(this);
             File.WriteAllText(tempPath, json);
-            File.Move(tempPath, ConfigFilePath, overwrite: true);
+            if (File.Exists(ConfigFilePath))
+                File.Replace(tempPath, ConfigFilePath, null);
+            else
+                File.Move(tempPath, ConfigFilePath);
         }
         catch
         {

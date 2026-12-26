@@ -22,12 +22,12 @@ public static class SpeedTester
             using var resp = await Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
 
-            await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
             byte[] buffer = new byte[32768];
             long totalRead = 0;
             int read;
 
-            while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
             {
                 totalRead += read;
                 if (sw.Elapsed.TotalSeconds >= 8.0 && totalRead > 512_000)

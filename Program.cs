@@ -28,7 +28,8 @@ internal static class Program
                 return;
             }
 
-            ApplicationConfiguration.Initialize();
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new UI.SystemTrayAppContext());
         }
         catch (Exception ex)
@@ -55,7 +56,7 @@ internal static class Program
         }
 
         MessageBox.Show(
-            ex.Message + "\n\n" + ex.StackTrace,
+            ex.Message + "\n\nDetails: %AppData%\\NetPulseMonitor\\error.log",
             "NetPulse Monitor Error",
             MessageBoxButtons.OK,
             MessageBoxIcon.Error);
